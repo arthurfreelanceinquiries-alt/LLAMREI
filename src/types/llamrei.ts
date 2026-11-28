@@ -337,6 +337,7 @@ export interface ChatMessageItem {
   content: string;
   approval_card_json: string | null;
   source_refs_json?: string | null;
+  memory_refs_json?: string | null;
   model_used: string | null;
   created_at: string;
 }

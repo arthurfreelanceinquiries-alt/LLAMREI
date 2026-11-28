@@ -10,7 +10,8 @@ Baseline source: `7797785`. Work starts from `develop/llamrei-4` at `01c1263` on
 - [x] Phase 05 Knowledge Vault and personal memory local acceptance.
 - [x] Phase 06 Unified Inbox and Composio local acceptance.
 - [x] Phase 07 Sentinel, Mission Control and Automation Studio local acceptance.
-- [ ] Phases 08–11 per master plan.
+- [ ] Phase 08 voice, vision and bounded computer use.
+- [ ] Phases 09–11 per master plan.
 
 ## Phase 00
 
@@ -137,3 +138,9 @@ The commit titled `feat(automation): add visual rules and mission review` adds a
 Typecheck, the production build and all 70 server tests passed. The lazy workspace chunk measured 4.97 kB gzipped. Chromium with outbound access disabled exercised step reordering, dry run without writes, a lost save response followed by a deduplicated retry, exact step approval, Sentinel's task event, and cancellation with zero scheduled messages. Sidebar navigation and detail focus were exercised with the keyboard. Inspected Obsidian screenshots at 360, 768 and 1440 px and light screenshots at 1440 px had no horizontal overflow. Scoped axe checks reported zero automated violations and marked the rule dialog's contrast for manual review.
 
 The worker executes a closed set of local actions. External automation and live connector messaging were outside development validation. Phase 08 starts with explicit local media controls.
+
+## Phase 08 batch 1 — explicit voice permissions
+
+The commit titled `feat(voice): require explicit audio routes and add stop controls` adds a JARVIS microphone dialog. Local dictation requests the browser's on-device Indonesian recognizer. If the language pack or API is absent, the microphone dialog explains the state and offers the existing browser service with separate consent. Dictation ends after one utterance or a bounded timeout. It appends text to the composer for review. Local playback selects a voice marked local by the browser. Browser-hosted playback requires explicit session consent, and memory-based answers require a local voice. The drawer shows active media and supports immediate stop. Hiding the tab or closing JARVIS releases active audio.
+
+Typecheck, production build and 70 server tests passed. Chromium with synthetic Web Speech objects and outbound traffic blocked verified opt-in before recognition, voice selection, transcription into a draft without send, cancellation and late-result rejection, missing packs, opt-in browser dictation and release on a hidden tab. Inspected screenshots at 360, 768 and 1440 px included Obsidian and light mode. The scoped permission dialog reported zero automated axe violations and flagged manual contrast review. Real microphone, browser speech service and local language packs remain unverified. Next is previewed visual input to loopback Ollama.
