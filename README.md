@@ -80,10 +80,16 @@ start-llamrei.bat
 ```
 
 ### 4. Menjalankan Pengujian Otomatis (Test Suite)
+
 ```bash
+npm ci
+npm run typecheck
 npm test
+npm run build
+npm run verify:production
 ```
-*Memverifikasi 16 suite pengujian end-to-end: Baileys WA, ClickUp sync, Auto-DND, Mobile Widget reconciliation, Approval gates, Trading journal, CSV safety, dan event proposal gates.*
+
+Pengujian server dan verifikasi produksi memakai data uji. Verifikasi produksi membuka hasil build lewat server loopback dan memeriksa aset JavaScript, autentikasi dan integritas SQLite sebelum membersihkan data uji.
 
 ---
 

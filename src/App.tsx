@@ -6,6 +6,7 @@ import { HardAlarmOverlayModal } from './components/alarms/HardAlarmOverlayModal
 import { ClickUpWorkspaceView } from './components/clickup/ClickUpWorkspaceView';
 import { TaskDetailDrawer } from './components/clickup/TaskDetailDrawer';
 import { GoalsAndLifeOsView } from './components/goals/GoalsAndLifeOsView';
+import { InboxView } from './components/inbox/InboxView';
 import { LeftClickUpSidebar } from './components/layout/LeftClickUpSidebar';
 import type { CopilotDraft } from './components/layout/RightLlamreiDrawer';
 import { TopCommandBar } from './components/layout/TopCommandBar';
@@ -34,7 +35,6 @@ import type {
 } from './types/llamrei';
 
 const MemoryVault = lazy(() => import('./components/memory/MemoryVault').then(({ MemoryVault }) => ({ default: MemoryVault })));
-const InboxView = lazy(() => import('./components/inbox/InboxView').then(({ InboxView }) => ({ default: InboxView })));
 const AutomationCenter = lazy(() => import('./components/automation/AutomationCenter').then(({ AutomationCenter }) => ({ default: AutomationCenter })));
 const RightLlamreiDrawer = lazy(() => import('./components/layout/RightLlamreiDrawer').then(({ RightLlamreiDrawer }) => ({ default: RightLlamreiDrawer })));
 const TradingJournalView = lazy(() => import('./components/trader/TradingJournalView').then(({ TradingJournalView }) => ({ default: TradingJournalView })));
@@ -710,12 +710,10 @@ function DashboardShell() {
           )}
 
           {activeTab === 'inbox' && (
-            <WorkspaceSection>
-              <InboxView contacts={data.contacts} version={inboxVersion} onOpenIntegrations={() => navigateTab('integrations')} onOpenScheduled={() => {
-                navigateTab('scheduler');
-                void loadBootstrap().catch(() => undefined);
-              }} />
-            </WorkspaceSection>
+            <InboxView contacts={data.contacts} version={inboxVersion} onOpenIntegrations={() => navigateTab('integrations')} onOpenScheduled={() => {
+              navigateTab('scheduler');
+              void loadBootstrap().catch(() => undefined);
+            }} />
           )}
 
           {activeTab === 'automation' && (

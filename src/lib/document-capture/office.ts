@@ -1,50 +1,28 @@
-import { unzip, type Unzipped } from 'fflate';
+import type { Unzipped } from 'fflate';
+import type { ArchiveRequest, ArchiveResponse } from './office-archive.worker';
 import { DocumentReadError, documentLimits, utf8, type ExtractionResult } from './extract';
 
-const maxXmlBytes = 2 * 1024 * 1024;
-const maxExpandedBytes = 8 * 1024 * 1024;
 const sheetFile = /^xl\/worksheets\/[a-z\d._-]+\.xml$/i;
-
-function checkZipDirectory(bytes: Uint8Array) {
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  for (let end = bytes.length - 22; end >= Math.max(0, bytes.length - 65_557); end--) {
-    if (view.getUint32(end, true) !== 0x06054b50) continue;
-    const entries = view.getUint16(end + 10, true);
-    const commentLength = view.getUint16(end + 20, true);
-    const directoryStart = view.getUint32(end + 16, true);
-    const directoryLength = view.getUint32(end + 12, true);
-    const zip64 = end >= 20 && view.getUint32(end - 20, true) === 0x07064b50;
-    if (!zip64 && entries > 0 && entries <= 1024 && end + 22 + commentLength === bytes.length &&
-        directoryStart + directoryLength <= end && view.getUint32(end + 4, true) === 0 &&
-        view.getUint16(end + 8, true) === entries) return;
-    break;
-  }
-  throw new DocumentReadError('Arsip Office belum didukung atau rusak.');
-}
 
 function openArchive(bytes: Uint8Array, format: 'docx' | 'xlsx', signal: AbortSignal): Promise<Unzipped> {
   signal.throwIfAborted();
-  checkZipDirectory(bytes);
   return new Promise((resolve, reject) => {
-    let expanded = 0;
-    let overflow = false;
-    const stop = unzip(bytes, { filter: ({ name, size, originalSize, compression }) => {
-      const expected = format === 'docx' ? name === 'word/document.xml'
-        : name === 'xl/workbook.xml' || name === 'xl/_rels/workbook.xml.rels' || name === 'xl/sharedStrings.xml' || sheetFile.test(name);
-      if (!expected) return false;
-      expanded += originalSize;
-      const allowed = size >= 0 && originalSize >= 0 && originalSize <= maxXmlBytes && expanded <= maxExpandedBytes &&
-        (compression === 8 || (compression === 0 && size === originalSize));
-      if (!allowed) overflow = true;
-      return allowed;
-    } }, (error, files) => {
+    const worker = new Worker(new URL('./office-archive.worker.ts', import.meta.url), { type: 'module' });
+    function close() {
       signal.removeEventListener('abort', abort);
-      if (overflow) reject(new DocumentReadError('Isi arsip Office melewati batas ekstraksi.'));
-      else if (error) reject(new DocumentReadError('Arsip Office belum dapat dibaca.'));
-      else resolve(files);
-    });
-    function abort() { stop(); reject(signal.reason); }
+      worker.terminate();
+    }
+    function abort() { close(); reject(signal.reason); }
     signal.addEventListener('abort', abort, { once: true });
+    worker.onmessage = (event: MessageEvent<ArchiveResponse>) => {
+      close();
+      if ('error' in event.data) reject(new DocumentReadError(event.data.error));
+      else resolve(event.data.files);
+    };
+    worker.onerror = () => { close(); reject(new DocumentReadError('Pembaca Office belum dapat dijalankan.')); };
+    const request: ArchiveRequest = { bytes, format };
+    try { worker.postMessage(request, [bytes.buffer as ArrayBuffer]); }
+    catch (error) { close(); reject(error); }
   });
 }
 
