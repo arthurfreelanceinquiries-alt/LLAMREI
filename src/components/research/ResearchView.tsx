@@ -1,11 +1,13 @@
-import { BookOpen, ClipboardCopy, ExternalLink, Search, Trash2 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { BookOpen, ClipboardCopy, ExternalLink, FileText, Search, Trash2 } from 'lucide-react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import type { ResearchPreview, ResearchWork, SavedResearchWork } from '../../../shared/research';
 import { apiErrorMessage, apiRequest } from '../../lib/api-client';
 import { formatWibStamp } from '../../lib/calendar-time';
 import type { WorkspaceDocItem } from '../../types/llamrei';
 import { Control } from '../ui/Control';
 import { DialogPanel } from '../ui/DialogPanel';
+
+const DocumentCapture = lazy(() => import('./DocumentCapture').then(({ DocumentCapture }) => ({ default: DocumentCapture })));
 
 function ReferenceDetails({ work }: { work: ResearchWork }) {
   const authorNames = work.authors.slice(0, 4).join(', ');
@@ -24,7 +26,9 @@ function ReferenceDetails({ work }: { work: ResearchWork }) {
   </>;
 }
 
-export function ResearchView({ documents, onOpenDocument }: { documents: WorkspaceDocItem[]; onOpenDocument: (id: string) => void }) {
+export function ResearchView({ documents, onOpenDocument, onDocumentSaved }: {
+  documents: WorkspaceDocItem[]; onOpenDocument: (id: string) => void; onDocumentSaved: (id: string) => void;
+}) {
   const [doi, setDoi] = useState('');
   const [query, setQuery] = useState('');
   const [items, setItems] = useState<SavedResearchWork[]>();
@@ -37,6 +41,7 @@ export function ResearchView({ documents, onOpenDocument }: { documents: Workspa
   const [notice, setNotice] = useState('');
   const [removal, setRemoval] = useState<SavedResearchWork>();
   const [removeError, setRemoveError] = useState('');
+  const [captureOpen, setCaptureOpen] = useState(false);
   const lookup = useRef<AbortController | null>(null);
   const refresh = () => setGeneration((current) => current + 1);
 
@@ -104,7 +109,10 @@ export function ResearchView({ documents, onOpenDocument }: { documents: Workspa
   }
 
   return <div className="mx-auto min-w-0 max-w-[90rem] space-y-4">
-    <header><h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">Riset &amp; Sitasi</h1></header>
+    <header className="flex flex-wrap items-end justify-between gap-3">
+      <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">Riset &amp; Sitasi</h1>
+      <Control className="ds-control--outline" onClick={() => setCaptureOpen(true)}><FileText aria-hidden="true" /> Ekstrak dokumen</Control>
+    </header>
     <div className="grid items-start gap-3 lg:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]">
       <section aria-label="Periksa DOI" className="themed-card min-w-0 space-y-3 p-3 sm:p-4">
         <h2 className="font-semibold">Periksa DOI</h2>
@@ -162,5 +170,13 @@ export function ResearchView({ documents, onOpenDocument }: { documents: Workspa
         </div>
       </div>
     </DialogPanel>}
+    {captureOpen && <Suspense fallback={<p role="status" className="text-sm text-[var(--text-secondary)]">Memuat ekstraksi dokumen…</p>}>
+      <DocumentCapture onClose={() => setCaptureOpen(false)} onSaved={(doc) => {
+        setCaptureOpen(false);
+        setError('');
+        setNotice('Teks dokumen disimpan.');
+        onDocumentSaved(doc.id);
+      }} />
+    </Suspense>}
   </div>;
 }

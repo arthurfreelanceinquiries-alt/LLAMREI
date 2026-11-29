@@ -12,7 +12,8 @@ Baseline source: `7797785`. Work starts from `develop/llamrei-4` at `01c1263` on
 - [x] Phase 07 Sentinel, Mission Control and Automation Studio local acceptance.
 - [x] Phase 08 voice, vision and allowlisted workspace navigation local acceptance.
 - [ ] Phase 09 Trading Pro, Academic OS, Finance, Life OS, CRM, research and document intelligence.
-- [ ] Phases 10–11 per master plan.
+- [ ] Phase 10 Android companion, trusted devices and private host.
+- [ ] Phase 11 packaging, performance, accessibility, CI and release review.
 
 ## Phase 00
 
@@ -183,3 +184,11 @@ Typecheck, production build and 79 server tests passed. Browser fixtures covered
 The commit titled `feat(finance): track local cash flow, budgets and bills` adds a monthly local ledger with separate personal and trading books and separate IDR and USD totals. Integer minor units preserve exact arithmetic. Planned bills are shown separately until the owner records an expense date. Budgets compare actual recorded expenses by category and entries can link to existing receipt documents. Request identity protects against duplicate entries after a lost response.
 
 Typecheck, production build and 82 server tests passed. Chromium exercised exact cents, lost-response retry, proof navigation, pending and recorded bills, budget updates and separation across books and currencies. The lazy Finance view measured about 3.43 kB gzipped. Inspected screenshots at 360, 768 and 1440 px in Obsidian and at 1440 px in light mode fit the viewport. Scoped axe checks reported zero automated violations. A disposable backup migrated once through 015 and restored the exact budget and expense along with the linked document. The integrations for real bank accounts and statements remain open. Next is reviewed local document extraction.
+
+## Phase 09 batch 5 — browser document extraction
+
+The commit titled `feat(docs): preview extracted local files before saving` adds browser extraction of textual PDF, DOCX, XLSX, UTF-8 text, Markdown and CSV. The review shows the filename and extracted text before the explicit workspace save. It reads cached spreadsheet results and reports formulas with missing results. Office archive expansion, row count, PDF pages, output length and request duration are bounded. Extracted text is stored with its source filename.
+
+A clean `npm ci`, typecheck, production build and 82 server tests passed. The npm production audit reported zero advisories for the resolved dependencies. PDF.js 6.5.438 is Apache-2.0 and fflate 0.8.3 is MIT. Both load on demand. The main bundle measured 133.31 kB gzipped. PDF extraction adds a 135.99 kB gzipped parser chunk and a 1.27 MB uncompressed worker only when requested. The Office chunk measured 5.51 kB gzipped.
+
+Chromium parsed generated binary files through the production app and confirmed the local PDF worker, DOCX table text, XLSX cached and missing results, CSV preview, rejection of malformed files and a PDF without a text layer, and explicit workspace save. Outbound requests were blocked during extraction. Inspected screenshots at 360, 768 and 1440 px in Obsidian and at 1440 px in light mode had no horizontal overflow. Scoped axe found zero automated violations and flagged dialog contrast for manual review. OCR and advanced document layout are outside this extraction batch. The broader academic workflow, account imports and live provider validation remain open. Phase 10 can independently improve durable offline acknowledgements.

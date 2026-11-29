@@ -571,7 +571,10 @@ function DashboardShell() {
 
           {activeTab === 'research' && (
             <WorkspaceSection>
-              <ResearchView documents={data.workspaceDocs} onOpenDocument={setOpenDocumentId} />
+              <ResearchView documents={data.workspaceDocs} onOpenDocument={setOpenDocumentId} onDocumentSaved={(id) => {
+                void loadBootstrap().then(() => setOpenDocumentId(id))
+                  .catch(() => setToast({ text: 'Dokumen tersimpan. Muat ulang untuk membukanya.' }));
+              }} />
             </WorkspaceSection>
           )}
 
