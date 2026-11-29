@@ -63,7 +63,7 @@ import {
   syncNotionCalendarDatabase,
   toggleSaveNewsArticle,
 } from './services/market.service.ts';
-import { getMobileWidgetSnapshot, reconcileMobileMutations, type MobileMutationItem } from './services/mobile-widget.service.ts';
+import { getMobileWidgetSnapshot, reconcileMobileMutations } from './services/mobile-widget.service.ts';
 import {
   connectNectarLinkViaTailscale,
   dismissPhoneNotification,
@@ -406,8 +406,8 @@ async function routeApi(req: IncomingMessage, res: ServerResponse, pathname: str
     return true;
   }
   if (method === 'POST' && pathname === '/api/mobile-widget/reconcile') {
-    const body = await readJsonBody<{ mutations: MobileMutationItem[] }>(req);
-    sendJson(res, 200, reconcileMobileMutations(body.mutations ?? []));
+    const body = await readJsonBody<{ mutations?: unknown; acknowledgementMode?: unknown } | null>(req);
+    sendJson(res, 200, reconcileMobileMutations(body?.mutations ?? [], body?.acknowledgementMode !== 'per_item'));
     return true;
   }
 

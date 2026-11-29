@@ -27,6 +27,7 @@ object LlamreiWidgetSync {
     private const val KEY_SNAPSHOT = "cached_snapshot"
     private const val KEY_KNOWN_ALARM_IDS = "known_alarm_ids"
     private const val KEY_OUTBOX = "offline_outbox"
+    private const val OUTBOX_BATCH_SIZE = 100
     private val WIB_ZONE: ZoneId = ZoneId.of("Asia/Jakarta")
     private val WIB_HM: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm").withZone(WIB_ZONE)
 
@@ -69,7 +70,7 @@ object LlamreiWidgetSync {
         val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val arr = runCatching { JSONArray(prefs.getString(KEY_OUTBOX, "[]")) }.getOrDefault(JSONArray())
         val item = JSONObject()
-            .put("mutationId", "and_${UUID.randomUUID().toString().take(10)}")
+            .put("mutationId", "and_${UUID.randomUUID()}")
             .put("deviceId", Build.MODEL ?: "android_widget")
             .put("actionType", actionType)
             .put("targetId", targetId)
@@ -82,31 +83,56 @@ object LlamreiWidgetSync {
     private fun readOutboxSnapshotIds(ctx: Context): Pair<JSONArray, Set<String>> {
         val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val arr = runCatching { JSONArray(prefs.getString(KEY_OUTBOX, "[]")) }.getOrDefault(JSONArray())
+        val batch = JSONArray()
         val ids = mutableSetOf<String>()
-        for (i in 0 until arr.length()) {
-            arr.optJSONObject(i)?.optString("mutationId")?.let { ids.add(it) }
+        for (i in 0 until minOf(arr.length(), OUTBOX_BATCH_SIZE)) {
+            val item = arr.optJSONObject(i) ?: continue
+            val id = item.optString("mutationId")
+            if (id.isBlank()) continue
+            batch.put(item)
+            ids.add(id)
         }
-        return arr to ids
+        return batch to ids
+    }
+
+    private fun acknowledgedIds(response: JSONObject, sentIds: Set<String>): Set<String> {
+        val receipts = response.getJSONArray("acknowledgements")
+        val confirmed = mutableSetOf<String>()
+        for (i in 0 until receipts.length()) {
+            val receipt = receipts.optJSONObject(i) ?: continue
+            val id = receipt.optString("mutationId")
+            val status = receipt.optString("status")
+            if (id in sentIds && (status == "applied" || status == "duplicate")) confirmed.add(id)
+        }
+        return confirmed
     }
 
     @Synchronized
-    private fun removeAckedOutboxMutations(ctx: Context, ackedIds: Set<String>) {
-        if (ackedIds.isEmpty()) return
+    private fun storeSyncResult(ctx: Context, snapshot: JSONObject, ackedIds: Set<String>): JSONObject {
         val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val current = runCatching { JSONArray(prefs.getString(KEY_OUTBOX, "[]")) }.getOrDefault(JSONArray())
-        val remaining = JSONArray()
-        for (i in 0 until current.length()) {
-            val obj = current.optJSONObject(i) ?: continue
-            if (obj.optString("mutationId") !in ackedIds) {
-                remaining.put(obj)
+        val currentSnapshot = getCachedSnapshot(ctx)
+        val currentTime = runCatching { Instant.parse(currentSnapshot?.optString("generatedAt").orEmpty()) }.getOrNull()
+        val receivedTime = Instant.parse(snapshot.getString("generatedAt"))
+        val latest = if (currentSnapshot != null && currentTime != null && currentTime.isAfter(receivedTime)) currentSnapshot else snapshot
+        val editor = prefs.edit().putString(KEY_SNAPSHOT, latest.toString())
+        if (ackedIds.isNotEmpty()) {
+            val current = JSONArray(prefs.getString(KEY_OUTBOX, "[]"))
+            val remaining = JSONArray()
+            for (i in 0 until current.length()) {
+                val item = current.opt(i)
+                if (item !is JSONObject || item.optString("mutationId") !in ackedIds) remaining.put(item)
             }
+            editor.putString(KEY_OUTBOX, remaining.toString())
         }
-        prefs.edit().putString(KEY_OUTBOX, remaining.toString()).apply()
+        editor.apply()
+        scheduleExactAlarmsFromSnapshot(ctx, latest)
+        return latest
     }
 
     private fun httpJson(url: String, method: String, token: String, body: String? = null): JSONObject {
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = method
+            instanceFollowRedirects = false
             connectTimeout = 2500
             readTimeout = 4000
             if (token.isNotBlank()) {
@@ -117,14 +143,14 @@ object LlamreiWidgetSync {
                 setRequestProperty("Content-Type", "application/json")
             }
         }
-        if (body != null) {
-            conn.outputStream.use { it.write(body.toByteArray()) }
+        try {
+            if (body != null) conn.outputStream.use { it.write(body.toByteArray()) }
+            val code = conn.responseCode
+            if (code !in 200..299) throw IllegalStateException("HTTP $code")
+            return conn.inputStream.bufferedReader().use { JSONObject(it.readText()) }
+        } finally {
+            conn.disconnect()
         }
-        val code = conn.responseCode
-        if (code !in 200..299) {
-            throw IllegalStateException("HTTP $code from $url")
-        }
-        return JSONObject(conn.inputStream.bufferedReader().readText())
     }
 
     fun syncWithServer(ctx: Context): JSONObject? {
@@ -134,23 +160,13 @@ object LlamreiWidgetSync {
 
         for (baseUrl in candidateUrls) {
             val result = runCatching {
-                val snapshot: JSONObject = if (outbox.length() > 0) {
-                    val reqBody = JSONObject().put("mutations", outbox).toString()
+                if (outbox.length() > 0) {
+                    val reqBody = JSONObject().put("mutations", outbox).put("acknowledgementMode", "per_item").toString()
                     val res = httpJson("$baseUrl/api/mobile-widget/reconcile", "POST", token, reqBody)
-                    removeAckedOutboxMutations(ctx, sentIds)
-                    res.getJSONObject("snapshot")
+                    storeSyncResult(ctx, res.getJSONObject("snapshot"), acknowledgedIds(res, sentIds))
                 } else {
-                    httpJson("$baseUrl/api/mobile-widget/snapshot", "GET", token)
+                    storeSyncResult(ctx, httpJson("$baseUrl/api/mobile-widget/snapshot", "GET", token), emptySet())
                 }
-
-                synchronized(this) {
-                    ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                        .edit()
-                        .putString(KEY_SNAPSHOT, snapshot.toString())
-                        .apply()
-                }
-                scheduleExactAlarmsFromSnapshot(ctx, snapshot)
-                snapshot
             }.getOrNull()
 
             if (result != null) return result

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
+import type { MobileSyncReceipt } from '../../../shared/mobile-sync';
 import {
-  clearOfflineOutbox,
+  acknowledgeOfflineMutations,
   enqueueOfflineMutation,
   getOfflineOutbox,
   loadWidgetSnapshotCache,
@@ -42,7 +43,7 @@ interface Props {
   onSimulateIncomingWa: (sender: string, group: string, body: string) => Promise<void>;
   onCreateTaskFromWaNotif: (notif: PhoneNotificationItem) => Promise<void>;
   onConnectTailscalePeer: (deviceId: string, ip: string) => Promise<PhoneCommandFeedback>;
-  onReconcileMobileOutbox: (mutations: OfflineMutation[]) => Promise<void>;
+  onReconcileMobileOutbox: (mutations: OfflineMutation[]) => Promise<MobileSyncReceipt>;
   onToggleTaskDone: (task: TaskItem) => Promise<void>;
   onSnoozeAlarm: (alarmId: string, minutes: number) => Promise<void>;
   onDismissAlarm: (alarmId: string) => Promise<void>;
@@ -98,6 +99,7 @@ export function PhoneHubView({
   // Offline simulation state for the 4 Android Home Screen Widgets
   const [offlineSim, setOfflineSim] = useState(false);
   const [outbox, setOutbox] = useState<OfflineMutation[]>(() => getOfflineOutbox());
+  const [syncingOutbox, setSyncingOutbox] = useState(false);
   const [cachedTasks, setCachedTasks] = useState<TaskItem[]>(tasks);
   const [cachedAlarms, setCachedAlarms] = useState<AlarmReminderItem[]>(alarms);
 
@@ -153,14 +155,22 @@ export function PhoneHubView({
   };
 
   const handleReconnectAndSync = async () => {
+    if (syncingOutbox) return;
     setOfflineSim(false);
-    const pending = getOfflineOutbox();
-    if (pending.length > 0) {
-      await onReconcileMobileOutbox(pending);
-      clearOfflineOutbox();
-      setOutbox([]);
-      setStatusBanner(`Auto-Reconcile sukses: ${pending.length} aksi offline dari Widget HP disinkronkan ke SQLite!`);
-    }
+    const pending = getOfflineOutbox().slice(0, 100);
+    if (!pending.length) return;
+    setSyncingOutbox(true);
+    try {
+      const result = await onReconcileMobileOutbox(pending);
+      if (!Array.isArray(result.acknowledgements)) throw new Error('Missing outbox acknowledgements');
+      const { remaining, confirmed } = acknowledgeOfflineMutations(pending, result.acknowledgements);
+      setOutbox(remaining);
+      const firstIssue = result.acknowledgements.find(({ status }) => status === 'rejected' || status === 'retry')?.message;
+      const counts = `${confirmed} tindakan terkonfirmasi. ${remaining.length} masih di antrean.`;
+      setStatusBanner(firstIssue ? `${counts} ${firstIssue}` : counts);
+    } catch {
+      setStatusBanner('Konfirmasi sinkronisasi belum diterima. Tindakan masih di antrean.');
+    } finally { setSyncingOutbox(false); }
   };
 
   const widgetTasks = cachedTasks.filter((t) => !t.parent_task_id).slice(0, 4);
@@ -643,15 +653,10 @@ export function PhoneHubView({
       <div className="themed-card p-3 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <div className="text-xs font-mono-num font-bold" style={{ color: 'var(--accent)' }}>
-              📱 SUITE 4 WIDGET HOME SCREEN HP ANDROID (LIVE SYNC & OFFLINE OUTBOX)
-            </div>
-            <div className="text-xs" style={{ color: 'var(--text-secondary)' }}>
-              1 Widget All-in-One (4×3) + 3 Widget Terpisah (Task, Alarm, Reminder). Coba aktifkan Simulasi Laptop Sleep untuk menguji Offline Cache & Reconcile!
-            </div>
+            <h2 className="text-sm font-semibold">Antrean widget Android</h2>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <a
               href="/api/download/apk"
               download="llamrei-widgets.apk"
@@ -663,6 +668,7 @@ export function PhoneHubView({
             </a>
             <button
               onClick={() => setOfflineSim((v) => !v)}
+              aria-pressed={offlineSim}
               className="px-2.5 py-1 rounded text-xs font-mono-num border cursor-pointer"
               style={
                 offlineSim
@@ -670,15 +676,16 @@ export function PhoneHubView({
                   : { background: 'var(--bg-void)', borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }
               }
             >
-              {offlineSim ? '🟡 Simulasi Laptop Sleep (OFFLINE)' : '🟢 Laptop Online'}
+              {offlineSim ? 'Simulasi offline aktif' : 'Aktifkan simulasi offline'}
             </button>
             {outbox.length > 0 && (
               <button
                 onClick={() => void handleReconnectAndSync()}
+                disabled={syncingOutbox}
                 className="px-2.5 py-1 rounded text-xs font-mono-num font-bold cursor-pointer"
                 style={{ background: 'var(--accent)', color: 'var(--accent-fg)' }}
               >
-                ↻ Reconnect & Sync Outbox ({outbox.length})
+                {syncingOutbox ? 'Menyinkronkan antrean…' : `Sinkronkan antrean (${outbox.length})`}
               </button>
             )}
           </div>

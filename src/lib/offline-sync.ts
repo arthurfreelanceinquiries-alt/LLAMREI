@@ -1,12 +1,5 @@
-// Local Offline Cache & Outbox Queue for Mobile Home Screen Widgets (FR-68)
-export interface OfflineMutation {
-  mutationId: string;
-  deviceId: string;
-  actionType: 'task_toggle_done' | 'task_quick_create' | 'alarm_dismiss' | 'alarm_snooze' | 'alarm_toggle';
-  targetId: string;
-  payload?: Record<string, unknown>;
-  clientTimestamp: string;
-}
+import type { MobileAcknowledgement, OfflineMutation } from '../../shared/mobile-sync';
+export type { OfflineMutation } from '../../shared/mobile-sync';
 
 const SNAPSHOT_CACHE_KEY = 'llamrei_mobile_widget_snapshot_v1';
 const OUTBOX_KEY = 'llamrei_mobile_outbox_v1';
@@ -31,7 +24,8 @@ export function loadWidgetSnapshotCache<T>(): T | null {
 export function getOfflineOutbox(): OfflineMutation[] {
   try {
     const raw = localStorage.getItem(OUTBOX_KEY);
-    return raw ? (JSON.parse(raw) as OfflineMutation[]) : [];
+    const stored: unknown = raw ? JSON.parse(raw) : null;
+    return Array.isArray(stored) ? stored : [];
   } catch {
     return [];
   }
@@ -41,13 +35,21 @@ export function enqueueOfflineMutation(mutation: Omit<OfflineMutation, 'mutation
   const list = getOfflineOutbox();
   list.push({
     ...mutation,
-    mutationId: `mut_${crypto.randomUUID().slice(0, 10)}`,
+    mutationId: `mut_${crypto.randomUUID()}`,
     clientTimestamp: new Date().toISOString(),
   });
   localStorage.setItem(OUTBOX_KEY, JSON.stringify(list));
   return list;
 }
 
-export function clearOfflineOutbox(): void {
-  localStorage.removeItem(OUTBOX_KEY);
+export function acknowledgeOfflineMutations(sent: readonly OfflineMutation[], acknowledgements: readonly MobileAcknowledgement[]) {
+  const sentIds = new Set(sent.map(({ mutationId }) => mutationId));
+  const confirmed = new Set<string>();
+  for (const item of acknowledgements) {
+    if (typeof item?.mutationId === 'string' && sentIds.has(item.mutationId) &&
+        (item.status === 'applied' || item.status === 'duplicate')) confirmed.add(item.mutationId);
+  }
+  const remaining = getOfflineOutbox().filter(({ mutationId }) => !confirmed.has(mutationId));
+  if (confirmed.size) localStorage.setItem(OUTBOX_KEY, JSON.stringify(remaining));
+  return { remaining, confirmed: confirmed.size };
 }

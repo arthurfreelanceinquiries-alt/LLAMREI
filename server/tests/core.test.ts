@@ -111,6 +111,7 @@ test('Mobile Home Screen Widget snapshot & idempotent offline delta reconciliati
   try {
     const snapBefore = getMobileWidgetSnapshot();
     assert.ok(snapBefore.tasks.length > 0);
+    const queuedAt = new Date().toISOString();
 
     const res1 = reconcileMobileMutations([
       {
@@ -119,7 +120,7 @@ test('Mobile Home Screen Widget snapshot & idempotent offline delta reconciliati
         actionType: 'task_toggle_done',
         targetId: 'task_cpi',
         payload: { done: true },
-        clientTimestamp: new Date().toISOString(),
+        clientTimestamp: queuedAt,
       },
       {
         mutationId: 'mut_002',
@@ -127,7 +128,7 @@ test('Mobile Home Screen Widget snapshot & idempotent offline delta reconciliati
         actionType: 'task_quick_create',
         targetId: 'new',
         payload: { title: 'Catat ide setup dari HP', hardAlarm: true },
-        clientTimestamp: new Date().toISOString(),
+        clientTimestamp: queuedAt,
       },
     ]);
     assert.equal(res1.applied, 2);
@@ -141,7 +142,7 @@ test('Mobile Home Screen Widget snapshot & idempotent offline delta reconciliati
         actionType: 'task_toggle_done',
         targetId: 'task_cpi',
         payload: { done: true },
-        clientTimestamp: new Date().toISOString(),
+        clientTimestamp: queuedAt,
       },
     ]);
     assert.equal(res2.applied, 0);

@@ -1,5 +1,6 @@
 import { X } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import type { MobileSyncReceipt } from '../shared/mobile-sync';
 import { CalendarAndAlarmView, type CalendarTarget } from './components/alarms/CalendarAndAlarmView';
 import { HardAlarmOverlayModal } from './components/alarms/HardAlarmOverlayModal';
 import { ClickUpWorkspaceView } from './components/clickup/ClickUpWorkspaceView';
@@ -661,8 +662,11 @@ function DashboardShell() {
                 return res;
               }}
               onReconcileMobileOutbox={async (mutations) => {
-                await apiRequest('/api/mobile-widget/reconcile', { method: 'POST', body: { mutations } });
-                await loadBootstrap();
+                const receipt = await apiRequest<MobileSyncReceipt>('/api/mobile-widget/reconcile', {
+                  method: 'POST', body: { mutations, acknowledgementMode: 'per_item' },
+                });
+                void loadBootstrap().catch(() => undefined);
+                return receipt;
               }}
               onToggleTaskDone={async (task: TaskItem) => {
                 await apiRequest(`/api/workspace/tasks/${task.id}`, {
