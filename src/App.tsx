@@ -37,6 +37,7 @@ const InboxView = lazy(() => import('./components/inbox/InboxView').then(({ Inbo
 const AutomationCenter = lazy(() => import('./components/automation/AutomationCenter').then(({ AutomationCenter }) => ({ default: AutomationCenter })));
 const RightLlamreiDrawer = lazy(() => import('./components/layout/RightLlamreiDrawer').then(({ RightLlamreiDrawer }) => ({ default: RightLlamreiDrawer })));
 const TradingJournalView = lazy(() => import('./components/trader/TradingJournalView').then(({ TradingJournalView }) => ({ default: TradingJournalView })));
+const ResearchView = lazy(() => import('./components/research/ResearchView').then(({ ResearchView }) => ({ default: ResearchView })));
 
 function DashboardShell() {
   const [data, setData] = useState<BootstrapPayload | null>(null);
@@ -564,6 +565,12 @@ function DashboardShell() {
           {activeTab === 'knowledge' && (
             <WorkspaceSection>
               <MemoryVault key={memoryTarget?.request ?? 0} initialId={memoryTarget?.id} documents={data.workspaceDocs} onOpenDocument={setOpenDocumentId} />
+            </WorkspaceSection>
+          )}
+
+          {activeTab === 'research' && (
+            <WorkspaceSection>
+              <ResearchView documents={data.workspaceDocs} onOpenDocument={setOpenDocumentId} />
             </WorkspaceSection>
           )}
 

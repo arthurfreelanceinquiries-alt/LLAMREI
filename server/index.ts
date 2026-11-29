@@ -14,6 +14,7 @@ import { createBrowserSessions } from './lib/browser-session.ts';
 import { HttpBadRequestError, readJsonBody, sendError, sendJson } from './lib/http.ts';
 import { sseBus } from './lib/sse.ts';
 import { routeMemory } from './memory/http.ts';
+import { routeResearch } from './research/http.ts';
 import { purgeExpiredMemory } from './memory/store.ts';
 import {
   createOrUpdateHardAlarm,
@@ -188,6 +189,7 @@ async function routeApi(req: IncomingMessage, res: ServerResponse, pathname: str
   if (pathname === '/api/inbox' || pathname.startsWith('/api/inbox/')) return routeInbox(req, res, pathname);
   if (pathname === '/api/automation' || pathname.startsWith('/api/automation/')) return routeAutomation(req, res, pathname);
   if (pathname === '/api/vision' || pathname.startsWith('/api/vision/')) return routeVision(req, res, pathname);
+  if (pathname.startsWith('/api/research/')) return routeResearch(req, res, pathname);
   if (pathname === '/api/memory' || pathname.startsWith('/api/memory/')) return routeMemory(req, res, pathname);
 
   // Health & SSE

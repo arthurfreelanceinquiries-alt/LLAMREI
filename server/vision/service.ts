@@ -1,5 +1,5 @@
 import { visionLimits, type VisionAnswer, type VisionStatus } from '../../shared/vision.ts';
-import { HttpBadRequestError } from '../lib/http.ts';
+import { HttpBadRequestError, readBoundedResponseObject } from '../lib/http.ts';
 import { fetchLiveOllamaModels, getAiSettingsSnapshot, ollamaNativeEndpoint } from '../services/ai-provider.service.ts';
 
 interface VisionOptions {
@@ -34,28 +34,6 @@ function readInput(raw: unknown): { image: string; model: string; question: stri
   return { image, model, question: question.trim() };
 }
 
-async function readObject(res: Response): Promise<Record<string, unknown>> {
-  const reader = res.body?.getReader();
-  if (!reader) throw new Error('Missing response');
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      size += value.byteLength;
-      if (size > 1_000_000) throw new Error('Response exceeded limit');
-      chunks.push(value);
-    }
-  } catch (error) {
-    await reader.cancel().catch(() => undefined);
-    throw error;
-  } finally { reader.releaseLock(); }
-  const value: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid response');
-  return value as Record<string, unknown>;
-}
-
 async function postToOllama(url: string, body: object, milliseconds: number, { fetchImpl, signal }: VisionOptions) {
   const timeout = AbortSignal.timeout(milliseconds);
   try {
@@ -67,7 +45,7 @@ async function postToOllama(url: string, body: object, milliseconds: number, { f
       await response.body?.cancel().catch(() => undefined);
       throw new Error('Model request failed');
     }
-    return await readObject(response);
+    return await readBoundedResponseObject(response, 1_000_000);
   } catch {
     signal?.throwIfAborted();
     if (timeout.aborted) throw new HttpBadRequestError(504, 'Model lokal melewati batas waktu.');
