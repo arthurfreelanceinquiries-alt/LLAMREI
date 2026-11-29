@@ -38,6 +38,7 @@ const AutomationCenter = lazy(() => import('./components/automation/AutomationCe
 const RightLlamreiDrawer = lazy(() => import('./components/layout/RightLlamreiDrawer').then(({ RightLlamreiDrawer }) => ({ default: RightLlamreiDrawer })));
 const TradingJournalView = lazy(() => import('./components/trader/TradingJournalView').then(({ TradingJournalView }) => ({ default: TradingJournalView })));
 const ResearchView = lazy(() => import('./components/research/ResearchView').then(({ ResearchView }) => ({ default: ResearchView })));
+const FinanceView = lazy(() => import('./components/finance/FinanceView').then(({ FinanceView }) => ({ default: FinanceView })));
 
 function DashboardShell() {
   const [data, setData] = useState<BootstrapPayload | null>(null);
@@ -833,6 +834,12 @@ function DashboardShell() {
                 }}
                 onAskLlamreiPattern={prepareCopilotDraft}
               />
+            </WorkspaceSection>
+          )}
+
+          {activeTab === 'finance' && (
+            <WorkspaceSection>
+              <FinanceView documents={data.workspaceDocs} onOpenDocument={setOpenDocumentId} />
             </WorkspaceSection>
           )}
 

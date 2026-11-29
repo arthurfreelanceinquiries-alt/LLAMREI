@@ -18,6 +18,7 @@ import {
   Smartphone,
   SquareArrowOutUpRight,
   Target,
+  Wallet,
   type LucideIcon,
 } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
@@ -141,6 +142,7 @@ export function LeftClickUpSidebar({
       title: 'Personal',
       items: [
         { id: 'journal', icon: ChartNoAxesCombined, label: 'Jurnal Trading' },
+        { id: 'finance', icon: Wallet, label: 'Keuangan' },
         { id: 'goals', icon: Target, label: 'Goals & Life OS' },
       ],
     },

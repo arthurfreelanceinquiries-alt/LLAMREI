@@ -8,6 +8,7 @@ import { getModelLatency } from './ai/provider-metrics.ts';
 import { getDb, initDatabase } from './db/connection.ts';
 import { routeAutomation } from './automation/http.ts';
 import { startAutomationWorker } from './automation/missions.ts';
+import { routeFinance } from './finance/http.ts';
 import { routeInbox } from './inbox/http.ts';
 import { routeVision } from './vision/http.ts';
 import { createBrowserSessions } from './lib/browser-session.ts';
@@ -190,6 +191,7 @@ async function routeApi(req: IncomingMessage, res: ServerResponse, pathname: str
   if (pathname === '/api/automation' || pathname.startsWith('/api/automation/')) return routeAutomation(req, res, pathname);
   if (pathname === '/api/vision' || pathname.startsWith('/api/vision/')) return routeVision(req, res, pathname);
   if (pathname.startsWith('/api/research/')) return routeResearch(req, res, pathname);
+  if (pathname === '/api/finance' || pathname.startsWith('/api/finance/')) return routeFinance(req, res, pathname);
   if (pathname === '/api/memory' || pathname.startsWith('/api/memory/')) return routeMemory(req, res, pathname);
 
   // Health & SSE
