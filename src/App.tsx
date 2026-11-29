@@ -1,12 +1,12 @@
 import { X } from 'lucide-react';
-import { lazy, useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { CalendarAndAlarmView, type CalendarTarget } from './components/alarms/CalendarAndAlarmView';
 import { HardAlarmOverlayModal } from './components/alarms/HardAlarmOverlayModal';
 import { ClickUpWorkspaceView } from './components/clickup/ClickUpWorkspaceView';
 import { TaskDetailDrawer } from './components/clickup/TaskDetailDrawer';
 import { GoalsAndLifeOsView } from './components/goals/GoalsAndLifeOsView';
 import { LeftClickUpSidebar } from './components/layout/LeftClickUpSidebar';
-import { RightLlamreiDrawer, type CopilotDraft } from './components/layout/RightLlamreiDrawer';
+import type { CopilotDraft } from './components/layout/RightLlamreiDrawer';
 import { TopCommandBar } from './components/layout/TopCommandBar';
 import { ScheduledChatCenter } from './components/messaging/ScheduledChatCenter';
 import { WaTagInboxView } from './components/messaging/WaTagInboxView';
@@ -36,6 +36,7 @@ import type {
 const MemoryVault = lazy(() => import('./components/memory/MemoryVault').then(({ MemoryVault }) => ({ default: MemoryVault })));
 const InboxView = lazy(() => import('./components/inbox/InboxView').then(({ InboxView }) => ({ default: InboxView })));
 const AutomationCenter = lazy(() => import('./components/automation/AutomationCenter').then(({ AutomationCenter }) => ({ default: AutomationCenter })));
+const RightLlamreiDrawer = lazy(() => import('./components/layout/RightLlamreiDrawer').then(({ RightLlamreiDrawer }) => ({ default: RightLlamreiDrawer })));
 
 function DashboardShell() {
   const [data, setData] = useState<BootstrapPayload | null>(null);
@@ -293,6 +294,7 @@ function DashboardShell() {
   };
 
   const copilot = copilotOpen ? (
+    <Suspense fallback={<p role="status" className="p-3 text-sm text-[var(--text-secondary)]">Memuat JARVIS…</p>}>
       <RightLlamreiDrawer
         messages={data.chatMessages}
         auditLogs={data.auditLogs}
@@ -305,6 +307,11 @@ function DashboardShell() {
         onClearContext={(expected) => setPendingContext((current) => expected && current !== expected ? current : null)}
         onSendPrompt={sendPromptToLlamrei}
         onOpenMemory={openMemory}
+        onNavigateWorkspace={(tab) => {
+          navigateTab(tab);
+          if (isCompact) setCopilotOpen(false);
+          requestAnimationFrame(() => document.getElementById('workspace-main')?.focus());
+        }}
         onOpenIntegrations={() => {
           setActiveTab('integrations');
           if (isCompact) setCopilotOpen(false);
@@ -319,6 +326,7 @@ function DashboardShell() {
           await loadBootstrap();
         }}
       />
+    </Suspense>
   ) : null;
 
   const sidebar = (

@@ -10,7 +10,7 @@ Baseline source: `7797785`. Work starts from `develop/llamrei-4` at `01c1263` on
 - [x] Phase 05 Knowledge Vault and personal memory local acceptance.
 - [x] Phase 06 Unified Inbox and Composio local acceptance.
 - [x] Phase 07 Sentinel, Mission Control and Automation Studio local acceptance.
-- [ ] Phase 08 voice, vision and bounded computer use.
+- [x] Phase 08 voice, vision and allowlisted workspace navigation local acceptance.
 - [ ] Phases 09–11 per master plan.
 
 ## Phase 00
@@ -150,3 +150,11 @@ Typecheck, production build and 70 server tests passed. Chromium with synthetic 
 The commit titled `feat(vision): analyze reviewed frames through local Ollama` adds an on-demand JARVIS panel for image files, display sharing and camera. An explicit action starts each video source and shows its active state. Capturing one frame, leaving the panel, hiding the tab or reaching the preview timeout releases the tracks. Files and frames become bounded JPEG previews. A separate analysis action sends the preview and question to the configured loopback Ollama daemon. The server requires an installed model that reports vision capability, refuses hosted aliases and displays only complete replies. Image and answer state live in the panel.
 
 Typecheck, the production build and 73 server tests passed. Tests covered input and model denial, no cloud fallback, single-image requests, cancellation, and no writes to chat history. Chromium verified visual previews, equality of preview and submitted frame, text-model denial, the offline state and track release with synthetic canvas streams, including permission arriving after panel dismissal. Inspected screenshots at 360, 768 and 1440 px in Obsidian and at 1440 px in light mode fit the viewport. Scoped axe scans reported zero automated violations. The lazy vision chunk measured 3.38 kB gzipped. Real camera and screen permissions and live Ollama vision performance still need validation.
+
+## Phase 08 batch 3 — reviewed workspace navigation
+
+The commit titled `feat(copilot): confirm allowlisted workspace navigation` recognizes exact navigation commands from the JARVIS composer. It previews the destination and waits for a click before changing views. The action set covers six LLAMREI views and runs in the client. It accepts no URLs, arguments or chained actions. Escape from the confirmation returns to the existing draft, including inside the compact JARVIS drawer. The main bundle loads JARVIS on demand.
+
+Typecheck, production build and 74 server tests passed. The main JavaScript chunk measured 134.51 kB gzipped and JARVIS measured 7.34 kB. Chromium verified cancellation, focus, confirmed navigation to the calendar and inbox, and zero API writes. Rechecked voice and vision fixtures after splitting the bundle. Inspected confirmation screenshots at 360, 768 and 1440 px in Obsidian and at 1440 px in light mode. Scoped axe scans reported zero automated violations and flagged the light dialog's contrast for manual review.
+
+The local media and workspace navigation workflows passed with fixtures. Wake-word listening, general browser interaction and real device validation remain open. GitHub GraphQL returned Forbidden when creating a draft PR. Published scoped branches are available for review. Phase 09 begins by separating recorded trading results from journal examples.

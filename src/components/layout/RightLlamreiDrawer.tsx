@@ -1,6 +1,7 @@
-import { Bot, History, Image, Mic, Send, Settings2, Square, Volume2, VolumeX, X } from 'lucide-react';
+import { ArrowRight, Bot, History, Image, Mic, Send, Settings2, Square, Volume2, VolumeX, X } from 'lucide-react';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { MAX_AGENT_PROMPT_CHARS, type AgentProgress, type AgentSource } from '../../../shared/ai-protocol';
+import { proposeWorkspaceNavigation, type WorkspaceDestination } from '../../../shared/workspace-navigation';
 import { aiProviderLabels } from '../../lib/ai-provider-options';
 import type { AgentReply, AgentRequest, AgentRequestControls } from '../../lib/agent-client';
 import { formatWibStamp } from '../../lib/calendar-time';
@@ -30,6 +31,7 @@ interface Props {
   onApproveAudit: (auditId: string) => Promise<void>;
   onUndoAudit: (auditId: string) => Promise<void>;
   onOpenMemory: (id: string) => void;
+  onNavigateWorkspace: (destination: WorkspaceDestination['tab']) => void;
   onOpenIntegrations: () => void;
   onClose: () => void;
 }
@@ -92,7 +94,7 @@ function stageLabel(stage: Extract<AgentProgress, { type: 'state' }>): string {
 export function RightLlamreiDrawer({
   messages, auditLogs, aiProviders, connectedAppsCount = 0, allowCloudContext,
   pendingContext, draft, onDraftLoaded, onClearContext, onSendPrompt, onApproveAudit, onUndoAudit,
-  onOpenIntegrations, onOpenMemory, onClose,
+  onOpenIntegrations, onOpenMemory, onNavigateWorkspace, onClose,
 }: Props) {
   const [input, setInput] = useState(() => draft?.prompt ?? '');
   const [view, setView] = useState<'chat' | 'audit' | 'vision'>('chat');
@@ -108,6 +110,7 @@ export function RightLlamreiDrawer({
   const [useMemory, setUseMemory] = useState(false);
   const [pending, setPending] = useState<{ prompt: string; text: string; label: string }>();
   const [feedback, setFeedback] = useState<{ text: string; error?: boolean }>();
+  const [navigation, setNavigation] = useState<{ destination: WorkspaceDestination; prompt?: string }>();
   const [retryPrompt, setRetryPrompt] = useState<{ prompt: string; requestId: string }>();
   const stopVoice = useRef<(() => void) | null>(null);
   const stopSpeech = useRef<(() => void) | null>(null);
@@ -189,6 +192,12 @@ export function RightLlamreiDrawer({
     if (!prompt || activeRequest.current) return;
     if (prompt.length > MAX_AGENT_PROMPT_CHARS) {
       setFeedback({ error: true, text: `Pesan dapat memuat hingga ${MAX_AGENT_PROMPT_CHARS} karakter.` });
+      return;
+    }
+    const destination = proposeWorkspaceNavigation(prompt);
+    if (destination) {
+      stopVoice.current?.();
+      setNavigation({ destination, prompt });
       return;
     }
     const request = new AbortController();
@@ -431,6 +440,10 @@ export function RightLlamreiDrawer({
             <div className="flex flex-wrap gap-1">
               <Control className="ds-control--outline" onClick={() => { setInput('Briefing pagi'); composer.current?.focus(); }}>Briefing pagi</Control>
               <Control className="ds-control--outline" onClick={() => { setInput('Auto schedule hari ini'); composer.current?.focus(); }}>Susun jadwal</Control>
+              <Control className="ds-control--outline" onClick={() => {
+                const destination = proposeWorkspaceNavigation('buka kalender');
+                if (destination) { stopVoice.current?.(); setNavigation({ destination }); }
+              }}>Buka kalender</Control>
             </div>
           )}
           {feedback && <p className="ds-note" role={feedback.error ? 'alert' : 'status'}>{feedback.text}</p>}
@@ -469,6 +482,20 @@ export function RightLlamreiDrawer({
           </form>
         </div>
       )}
+      {navigation && <DialogPanel label="Tinjau navigasi" className="workspace-form-dialog" onClose={() => setNavigation(undefined)}>
+        <div className="space-y-3 p-4">
+          <h2 className="text-lg font-semibold">Tinjau navigasi</h2>
+          <p className="text-sm text-[var(--text-secondary)]">Buka {navigation.destination.title} di workspace LLAMREI?</p>
+          <div className="flex flex-wrap justify-end gap-2">
+            <Control onClick={() => setNavigation(undefined)}>Batal</Control>
+            <Control className="ds-control--primary" onClick={() => {
+              if (input.trim() === navigation.prompt) setInput('');
+              setNavigation(undefined);
+              onNavigateWorkspace(navigation.destination.tab);
+            }}>Buka halaman <ArrowRight aria-hidden="true" /></Control>
+          </div>
+        </div>
+      </DialogPanel>}
       {voicePermission === 'dictation' && <DialogPanel label="Izin mikrofon" className="workspace-form-dialog" onClose={() => setVoicePermission(undefined)}>
         <div className="space-y-3 p-4">
           <h2 className="text-lg font-semibold">Izin mikrofon</h2>
