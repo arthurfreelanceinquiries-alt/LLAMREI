@@ -831,9 +831,10 @@ async function routeApi(req: IncomingMessage, res: ServerResponse, pathname: str
       emotion?: TradeEmotion;
       setupReason?: string;
       evaluationNote?: string;
+      requestId?: string;
     }>(req);
     const out = createTradingJournalEntry(body);
-    if (!out.ok) sendError(res, 400, out.error ?? 'Invalid journal entry');
+    if (!out.ok) sendError(res, out.status ?? 400, out.error ?? 'Invalid journal entry');
     else sendJson(res, 201, out.entry);
     return true;
   }

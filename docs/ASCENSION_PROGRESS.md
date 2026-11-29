@@ -11,7 +11,8 @@ Baseline source: `7797785`. Work starts from `develop/llamrei-4` at `01c1263` on
 - [x] Phase 06 Unified Inbox and Composio local acceptance.
 - [x] Phase 07 Sentinel, Mission Control and Automation Studio local acceptance.
 - [x] Phase 08 voice, vision and allowlisted workspace navigation local acceptance.
-- [ ] Phases 09–11 per master plan.
+- [ ] Phase 09 Trading Pro, Academic OS, Finance, Life OS, CRM, research and document intelligence.
+- [ ] Phases 10–11 per master plan.
 
 ## Phase 00
 
@@ -158,3 +159,9 @@ The commit titled `feat(copilot): confirm allowlisted workspace navigation` reco
 Typecheck, production build and 74 server tests passed. The main JavaScript chunk measured 134.51 kB gzipped and JARVIS measured 7.34 kB. Chromium verified cancellation, focus, confirmed navigation to the calendar and inbox, and zero API writes. Rechecked voice and vision fixtures after splitting the bundle. Inspected confirmation screenshots at 360, 768 and 1440 px in Obsidian and at 1440 px in light mode. Scoped axe scans reported zero automated violations and flagged the light dialog's contrast for manual review.
 
 The local media and workspace navigation workflows passed with fixtures. Wake-word listening, general browser interaction and real device validation remain open. GitHub GraphQL returned Forbidden when creating a draft PR. Published scoped branches are available for review. Phase 09 begins by separating recorded trading results from journal examples.
+
+## Phase 09 batch 1 — trading provenance and realized metrics
+
+The commit titled `feat(trading): calculate performance from recorded journal results` preserves the two built-in examples and tags their source in the API. It excludes them from journal statistics and JARVIS analysis. The realized report uses closed entries with known PnL to calculate net PnL, mean PnL per trade, profit factor, drawdown in journal order, and results by session and setup. It records whether new entries include PnL and displays unavailable ratios as missing. Emotion summaries describe observations in the journal. Request identities deduplicate creation retries.
+
+Typecheck and 77 server tests passed. The new cases covered seed exclusion, report arithmetic, omitted versus explicit zero, incomplete legacy entries, stable retry identity and numeric validation. A disposable Phase 08 backup migrated through 013 once, preserved its recorded trade and examples, and restored a newly recorded zero with the same provenance. SQLite integrity and foreign-key checks passed. The responsive journal is the next batch.

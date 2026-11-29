@@ -61,10 +61,12 @@ test('Trading Journal tracks R-multiple, Win Rate, Calm vs Tilt patterns & Tilt 
     assert.ok(created.entry);
 
     const state = getTradingJournalState();
-    assert.equal(state.stats.totalTrades, 3);
-    assert.equal(state.stats.tiltLossCount, 2);
+    assert.equal(state.stats.totalTrades, 1);
+    assert.equal(state.stats.tiltLossCount, 1);
+    assert.equal(state.performance.examples, 2);
+    assert.equal(state.entries.length, 3);
     assert.ok(state.stats.patternSummary.includes('Tilt Guard HIGH'));
-    assert.ok(state.stats.patternSummary.includes('bukan saran investasi'));
+    assert.ok(state.stats.patternSummary.includes('tercatat'));
 
     assert.equal(deleteTradingJournalEntry(created.entry.id), true);
   } finally {

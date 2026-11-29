@@ -281,7 +281,7 @@ function executeLocalRead(name: string, args: Record<string, unknown>): unknown 
   }
   if (name === 'get_trading_journal_summary') {
     const j = getTradingJournalState();
-    return { stats: j.stats, recentEntries: j.entries.slice(0, 5) };
+    return { stats: j.stats, recentEntries: j.entries.filter(({ source }) => source === 'record').slice(0, 5) };
   }
 }
 
