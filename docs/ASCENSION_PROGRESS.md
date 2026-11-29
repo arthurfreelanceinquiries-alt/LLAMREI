@@ -208,3 +208,9 @@ The commit titled `test(release): verify production assets and tune inbox naviga
 Typecheck, production build, production verification and all 85 server tests passed. Chromium reran the inbox and document workflows at 360, 768 and 1440 px. Scoped axe scans found zero automated violations and flagged dialog contrast for manual review. Rendering and measurements used Chromium 156, production assets, loopback fixtures and reduced motion. Twelve fresh browser contexts measured each interaction at 1440 × 900. Cold Overview reached its heading at p50 213.6 ms and p95 380 ms. Opening the command palette reached p50 15.9 ms and p95 17.2 ms. Inbox click to heading improved from p50 305.2 ms and p95 306.2 ms to p50 4.2 ms and p95 9.9 ms when Inbox moved into the entry bundle. The main bundle increased from 133.53 kB to 136.85 kB gzipped.
 
 Native app builds and full-device accessibility validation remain open. The current environment has no Android SDK or Rust packaging toolchain. Live connector and model checks documented above still require their supported hosts and accounts.
+
+## Phase 11 batch 2 — protect the workspace database during tests
+
+The commit titled `fix(test): isolate database imports and the regression suite` removes import-time database access from Baileys and makes the test entry point use an in-memory default. Baileys still loads persisted threads when the archive is requested. The regression tests verify that importing the server creates no database and that the archive follows the active connection.
+
+Earlier test imports opened the cloud workspace's default database before their fixtures ran. Additive migrations through 015 had already been applied. A read-only check reported SQLite integrity `ok` and zero foreign-key violations. The corrected suite passed all 87 tests with the default database checksum unchanged. Typecheck, focused direct execution of the regression tests and whitespace checks passed.
