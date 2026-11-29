@@ -1,5 +1,5 @@
-import { Bot, History, Mic, Send, Settings2, Square, Volume2, VolumeX, X } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { Bot, History, Image, Mic, Send, Settings2, Square, Volume2, VolumeX, X } from 'lucide-react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { MAX_AGENT_PROMPT_CHARS, type AgentProgress, type AgentSource } from '../../../shared/ai-protocol';
 import { aiProviderLabels } from '../../lib/ai-provider-options';
 import type { AgentReply, AgentRequest, AgentRequestControls } from '../../lib/agent-client';
@@ -9,6 +9,8 @@ import { checkLocalDictation, hasLocalPlayback, isVoiceRecognitionSupported, spe
 import type { AiProviderCatalogSummary, AiProviderId, ApprovalCard, AuditLogItem, ChatMessageItem } from '../../types/llamrei';
 import { Control } from '../ui/Control';
 import { DialogPanel } from '../ui/DialogPanel';
+
+const VisionPanel = lazy(() => import('../vision/VisionPanel').then(({ VisionPanel }) => ({ default: VisionPanel })));
 
 export interface CopilotDraft {
   prompt: string;
@@ -93,7 +95,7 @@ export function RightLlamreiDrawer({
   onOpenIntegrations, onOpenMemory, onClose,
 }: Props) {
   const [input, setInput] = useState(() => draft?.prompt ?? '');
-  const [view, setView] = useState<'chat' | 'audit'>('chat');
+  const [view, setView] = useState<'chat' | 'audit' | 'vision'>('chat');
   const [configOpen, setConfigOpen] = useState(false);
   const [dictation, setDictation] = useState<{ route: VoiceRoute; recording: boolean }>();
   const [playback, setPlayback] = useState<VoiceRoute>();
@@ -146,7 +148,7 @@ export function RightLlamreiDrawer({
   }, [voicePermission]);
 
   useEffect(() => {
-    if (!playback || dictation || document.hidden || lastMessage?.role !== 'assistant' || lastSpoken.current === lastMessage.id) return;
+    if (view !== 'chat' || !playback || dictation || document.hidden || lastMessage?.role !== 'assistant' || lastSpoken.current === lastMessage.id) return;
     stopSpeech.current?.();
     lastSpoken.current = lastMessage.id;
     if (playback === 'browser' && (useMemory || lastMessage.memory_refs_json || readSources(lastMessage.source_refs_json).some(({ memoryId }) => memoryId))) {
@@ -166,7 +168,7 @@ export function RightLlamreiDrawer({
       setSpeaking(false);
       setVoiceNote('Suara yang diizinkan belum tersedia di browser ini.');
     }
-  }, [playback, lastMessage, dictation, useMemory]);
+  }, [playback, lastMessage, dictation, useMemory, view]);
 
   useEffect(() => {
     function stopMedia() {
@@ -279,7 +281,7 @@ export function RightLlamreiDrawer({
           <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-[var(--accent-soft)] text-[var(--accent)]"><Bot size={20} aria-hidden="true" /></span>
           <div className="min-w-0 flex-1">
             <h2 className="font-semibold">{assistantName}</h2>
-            <p className="text-xs text-[var(--text-secondary)]">{useMemory ? 'Memori lokal' : allowCloudContext ? 'Akses konteks cloud diizinkan' : 'Konteks lokal'}</p>
+            <p className="text-xs text-[var(--text-secondary)]">{view === 'vision' ? 'Analisis Ollama lokal' : useMemory ? 'Memori lokal' : allowCloudContext ? 'Akses konteks cloud diizinkan' : 'Konteks lokal'}</p>
           </div>
           <Control aria-label="Bacakan balasan" title="Bacakan balasan" aria-pressed={Boolean(playback)} onClick={togglePlayback}>
             {playback ? <Volume2 aria-hidden="true" /> : <VolumeX aria-hidden="true" />}
@@ -288,7 +290,8 @@ export function RightLlamreiDrawer({
         </div>
         <div className="mt-2 flex flex-wrap gap-1">
           <Control className="ds-segment" aria-pressed={view === 'chat'} onClick={() => setView('chat')}>Percakapan</Control>
-          <Control className="ds-segment" aria-pressed={view === 'audit'} onClick={() => { stopVoice.current?.(); setView('audit'); }}><History aria-hidden="true" /> Riwayat aksi</Control>
+          <Control className="ds-segment" aria-pressed={view === 'audit'} onClick={() => { stopVoice.current?.(); stopSpeech.current?.(); setView('audit'); }}><History aria-hidden="true" /> Riwayat aksi</Control>
+          <Control className="ds-segment" aria-pressed={view === 'vision'} onClick={() => { stopVoice.current?.(); stopSpeech.current?.(); setView('vision'); }}><Image aria-hidden="true" /> Penglihatan</Control>
           <Control aria-label="Pilihan model" aria-expanded={configOpen} title="Pilihan model" onClick={() => setConfigOpen(!configOpen)}><Settings2 aria-hidden="true" /></Control>
         </div>
         {dictation && <p role="status" className="mt-2 text-sm text-[var(--accent)]">
@@ -323,7 +326,7 @@ export function RightLlamreiDrawer({
       </header>
 
       {audit.error && <p className="ds-note mx-3 mt-2" role="alert">{audit.error}</p>}
-      <div ref={scroller} role="region" aria-label={view === 'audit' ? 'Riwayat aksi' : 'Pesan percakapan'} tabIndex={0}
+      <div ref={scroller} role="region" aria-label={view === 'audit' ? 'Riwayat aksi' : view === 'vision' ? 'Penglihatan' : 'Pesan percakapan'} tabIndex={0}
         className="themed-scroll min-h-0 flex-1 space-y-3 overflow-y-auto px-3 py-3 focus-visible:outline-offset-[-2px]"
         onScroll={(event) => {
           const { scrollHeight, scrollTop, clientHeight } = event.currentTarget;
@@ -345,6 +348,8 @@ export function RightLlamreiDrawer({
               </article>
             ))}
           </>
+        ) : view === 'vision' ? (
+          <Suspense fallback={<p role="status" className="text-sm text-[var(--text-secondary)]">Memuat analisis gambar…</p>}><VisionPanel /></Suspense>
         ) : (
           <>
             {!messages.length && !pending && <p className="py-4 text-sm text-[var(--text-secondary)]">Belum ada percakapan.</p>}

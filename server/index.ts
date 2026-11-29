@@ -9,6 +9,7 @@ import { getDb, initDatabase } from './db/connection.ts';
 import { routeAutomation } from './automation/http.ts';
 import { startAutomationWorker } from './automation/missions.ts';
 import { routeInbox } from './inbox/http.ts';
+import { routeVision } from './vision/http.ts';
 import { createBrowserSessions } from './lib/browser-session.ts';
 import { HttpBadRequestError, readJsonBody, sendError, sendJson } from './lib/http.ts';
 import { sseBus } from './lib/sse.ts';
@@ -186,6 +187,7 @@ async function routeApi(req: IncomingMessage, res: ServerResponse, pathname: str
   const method = req.method ?? 'GET';
   if (pathname === '/api/inbox' || pathname.startsWith('/api/inbox/')) return routeInbox(req, res, pathname);
   if (pathname === '/api/automation' || pathname.startsWith('/api/automation/')) return routeAutomation(req, res, pathname);
+  if (pathname === '/api/vision' || pathname.startsWith('/api/vision/')) return routeVision(req, res, pathname);
   if (pathname === '/api/memory' || pathname.startsWith('/api/memory/')) return routeMemory(req, res, pathname);
 
   // Health & SSE
