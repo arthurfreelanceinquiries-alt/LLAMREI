@@ -214,3 +214,11 @@ Native app builds and full-device accessibility validation remain open. The curr
 The commit titled `fix(test): isolate database imports and the regression suite` removes import-time database access from Baileys and makes the test entry point use an in-memory default. Baileys still loads persisted threads when the archive is requested. The regression tests verify that importing the server creates no database and that the archive follows the active connection.
 
 Earlier test imports opened the cloud workspace's default database before their fixtures ran. Additive migrations through 015 had already been applied. A read-only check reported SQLite integrity `ok` and zero foreign-key violations. The corrected suite passed all 87 tests with the default database checksum unchanged. Typecheck, focused direct execution of the regression tests and whitespace checks passed.
+
+## Phase 11 batch 3 — continuous integration and release evidence
+
+The commit titled `ci: add Ascension web verification workflow` adds a read-only GitHub Actions job for pull requests and changes to the review branches. It installs the locked dependencies, checks types, runs the server suite, builds Vite assets and verifies the production server. The workflow pins both actions by commit. YAML structure, permissions and step order were validated locally.
+
+A clean archive of `ebd0769` installed 195 packages from the verified npm cache and ran the complete sequence on Node 24.22.3. All 87 tests passed, and Vite and the production smoke passed with a 136.85 kB gzipped main bundle. The clean tree never created a default workspace database. The latest browser inbox regression passed after lazy archive loading was introduced.
+
+The web checks pass locally. A hosted Actions run, native packages and device checks, live provider and account verification, and owner release approval remain open.
