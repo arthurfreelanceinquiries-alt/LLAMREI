@@ -1,4 +1,5 @@
 import type { AiProviderId } from '../../shared/ai-protocol';
+import type { TradingPerformance } from '../../shared/trading-performance';
 export type { AiProviderId } from '../../shared/ai-protocol';
 
 export type ThemeId = 'tactical' | 'hybrid' | 'obsidian' | 'bento' | 'light';
@@ -418,6 +419,8 @@ export interface TradingJournalEntryItem {
   take_profit: number | null;
   r_multiple: number;
   pnl_usd: number;
+  pnlAvailable: boolean;
+  source: 'record' | 'example';
   outcome: 'win' | 'loss' | 'breakeven' | 'open';
   emotion: 'calm' | 'focused' | 'fomo' | 'revenge' | 'hesitant' | 'tilted';
   setup_reason: string;
@@ -428,6 +431,7 @@ export interface TradingJournalEntryItem {
 
 export interface TradingJournalState {
   entries: TradingJournalEntryItem[];
+  performance: TradingPerformance;
   stats: {
     totalTrades: number;
     closedTrades: number;

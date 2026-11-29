@@ -14,7 +14,6 @@ import { CommandPaletteModal } from './components/modals/CommandPaletteModal';
 import { SettingsModal } from './components/modals/SettingsModal';
 import { MorningBentoView } from './components/morning/MorningBentoView';
 import { PhoneHubView, type PhoneCommandFeedback } from './components/phonehub/PhoneHubView';
-import { TradingJournalView } from './components/trader/TradingJournalView';
 import { IntegrationsHubView } from './components/integrations/IntegrationsHubView';
 import { FocusedChatModal } from './components/watags/FocusedChatModal';
 import { Control } from './components/ui/Control';
@@ -37,6 +36,7 @@ const MemoryVault = lazy(() => import('./components/memory/MemoryVault').then(({
 const InboxView = lazy(() => import('./components/inbox/InboxView').then(({ InboxView }) => ({ default: InboxView })));
 const AutomationCenter = lazy(() => import('./components/automation/AutomationCenter').then(({ AutomationCenter }) => ({ default: AutomationCenter })));
 const RightLlamreiDrawer = lazy(() => import('./components/layout/RightLlamreiDrawer').then(({ RightLlamreiDrawer }) => ({ default: RightLlamreiDrawer })));
+const TradingJournalView = lazy(() => import('./components/trader/TradingJournalView').then(({ TradingJournalView }) => ({ default: TradingJournalView })));
 
 function DashboardShell() {
   const [data, setData] = useState<BootstrapPayload | null>(null);
@@ -813,18 +813,20 @@ function DashboardShell() {
           )}
 
           {activeTab === 'journal' && (
-            <TradingJournalView
-              journal={data.tradingJournal}
-              onCreateEntry={async (input) => {
-                await apiRequest('/api/journal', { method: 'POST', body: input });
-                await loadBootstrap();
-              }}
-              onDeleteEntry={async (id) => {
-                await apiRequest(`/api/journal/${id}`, { method: 'DELETE' });
-                await loadBootstrap();
-              }}
-              onAskLlamreiPattern={prepareCopilotDraft}
-            />
+            <WorkspaceSection>
+              <TradingJournalView
+                journal={data.tradingJournal}
+                onCreateEntry={async (input) => {
+                  await apiRequest('/api/journal', { method: 'POST', body: input });
+                  await loadBootstrap();
+                }}
+                onDeleteEntry={async (id) => {
+                  await apiRequest(`/api/journal/${id}`, { method: 'DELETE' });
+                  await loadBootstrap();
+                }}
+                onAskLlamreiPattern={prepareCopilotDraft}
+              />
+            </WorkspaceSection>
           )}
 
           {activeTab === 'goals' && (
