@@ -6,13 +6,13 @@ Evolve LLAMREI into a premium, local-first personal JARVIS and human-governed ag
 Read docs/ASCENSION_HANDOFF.md for the latest AI handoff snapshot, then verify its branch and test claims against the repository. Keep it current when a batch changes the handoff state.
 
 ## Development workflow
-- Work from develop/llamrei-4 on scoped feature branches; do not push or merge to main without owner authorization.
+- Work directly on `main` as authorized by the owner on 30 November 2026. Sync `origin/main` before each batch, verify the result, then commit and push the tested batch to `main`.
 - Inspect README, DOKUMEN_INDUK_LLAMREI.md, PRD, roadmap, package.json, schema/migrations, and existing tests before editing.
-- Start with Phase 00/01: inventory, baseline build/tests, authority/privacy and execution correctness. Then Phase 02/03 UI. Do not attempt all phases as one patch.
+- Use the Phase 00–11 implementation history and open gates in `docs/ASCENSION_PROGRESS.md` and `docs/ASCENSION_HANDOFF.md`. Keep subsequent batches small and reviewable.
 - Preserve existing React/TypeScript/Vite/Node/SQLite/Kotlin/Tauri architecture; incremental modular monolith refactoring. Keep API compatibility, persisted data, native widgets and alarms.
 - Read actual package scripts; run clean dependency install where available, typecheck, build and relevant tests. Add focused regression tests. Never claim tests passed if not run. Report command/output, failures, blocked real-service/device tests.
 - Use additive migrations with backup/restore validation on disposable copies; no destructive resets or real-account actions in tests. Use mocks/fixtures explicitly labeled.
-- Update docs/ASCENSION_PROGRESS.md with actual evidence, commit, phase, next step, blockers. Prefer small reviewable commits and draft PRs. No secrets, private identifiers, screenshots with personal data or live credentials in commits.
+- Update docs/ASCENSION_PROGRESS.md with actual evidence, commit, phase, next step, blockers. Prefer small reviewable commits. No secrets, private identifiers, screenshots with personal data or live credentials in commits.
 - Do not enable real messaging, OAuth writes, financial transactions, camera/mic, device control, or automation during development without explicit authorization.
 - For any dependency, verify license, current API compatibility, bundle impact, and local resource costs. Do not install all candidate packages indiscriminately.
 
@@ -22,8 +22,7 @@ All external tools must pass central server-side default-deny authorization, act
 ## UI invariants
 Obsidian Intelligence design system; premium productivity first, cinematic JARVIS as optional mode. Consistent typography, spacing, semantic tokens, Lucide icons, responsive shell, keyboard and accessibility, reduced motion, clear loading/empty/error/offline states. No invented KPI or fake device connection. Keep existing functionality accessible. Test screenshots at mobile/tablet/desktop and keyboard flows.
 
-## First implementation task
-1. Inspect baseline 7797785 (or current head), run available scripts, inventory FR-01–81 and newer Phase 5 capabilities with status and evidence.
-2. Implement a bounded P0 security patch: centralized tool policy; gate direct /api/composio/tools/execute and agent; reject undiscovered/unapproved/disabled or unconnected tool/account; validate args and preserve explicit approvals.
-3. Add tests proving deny cases, approved success, failure not marked success, duplicate approval prevented. If too broad, separate execution integrity into next PR; document remaining risk.
-4. Report actual results and open draft PR to develop/llamrei-4; do not merge automatically.
+## Current continuation
+1. Verify current `main`, the progress log, the handoff, and the relevant acceptance gate before editing.
+2. Address an open gate in a bounded batch without using live accounts or devices unless the owner has authorized that particular action.
+3. Run applicable tests, record evidence and remaining limits, then commit and push the batch to `main`.

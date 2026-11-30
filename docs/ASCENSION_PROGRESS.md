@@ -254,3 +254,9 @@ Typecheck, all 88 server tests, production build, production checks, and Chromiu
 ## Phase 11 batch 8 — AI handoff
 
 The commit titled `docs(ascension): add AI handoff snapshot` adds [the AI handoff](ASCENSION_HANDOFF.md) and links it from `AGENTS.md`. It records the published branch, verified batches, data preservation context, open acceptance gates, and next working steps for another AI. The web CI for `e3c78bd` completed successfully after the prior progress entry. This documentation batch changed no runtime code. The Markdown links, repository refs, and whitespace were checked.
+
+## Phase 11 batch 9 — consolidate Ascension on main
+
+The owner authorized direct work on `main` on 30 November 2026. Merge commit `09c1140` brings the complete `ascension/release-regression` history into `main` while preserving the existing `main` commits. The merge had no file conflicts. `AGENTS.md`, the master plan, and the AI handoff now direct subsequent batches to `main`. The web and Android workflows run on `main` pushes and pull requests.
+
+The merged tree passed a clean `npm ci` with 197 packages, typecheck, all 88 server tests, production build, production asset checks, and Chromium checks at 360, 768, and 1440 px in Obsidian and 1440 px in Light. The test tree created no default workspace database. These checks establish merge compatibility, while the remaining phase acceptance gates in the handoff stay open.

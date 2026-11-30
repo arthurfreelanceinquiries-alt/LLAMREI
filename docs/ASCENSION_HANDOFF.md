@@ -12,10 +12,9 @@ Snapshot written on 30 November 2026 WIB. This file is a starting point for the 
 ## Repository state at this snapshot
 
 - Repository is `arthurfreelanceinquiries-alt/LLAMREI`.
-- The working and published branch is `ascension/release-regression`. Its latest implementation commit before this handoff was `e3c78bd`. It descends from `develop/llamrei-4` and contains the Phase 00–11 work described in the progress log. Documentation commits can advance its HEAD.
-- At this snapshot, remote `develop/llamrei-4` is `01c1263` and remote `main` is `a57f3d6`. Check their current values before comparing or opening a pull request.
-- The `ascension/release-regression` working tree was clean before this documentation batch. The branch has not been merged into `main` by this AI.
-- A draft pull request to `develop/llamrei-4` was attempted. This cloud's GitHub API returned `Forbidden`; no draft PR was confirmed. Git transport successfully published the branch. [Compare the branches](https://github.com/arthurfreelanceinquiries-alt/LLAMREI/compare/develop%2Fllamrei-4...ascension%2Frelease-regression?expand=1).
+- The owner authorized a single `main` workflow on 30 November 2026. The Phase 00–11 branch history was integrated with merge commit `09c1140`. Check the current remote `main` before new work.
+- The previous implementation branch was `ascension/release-regression` at `702d209`. Before integration, remote `main` was `a57f3d6`. The merge preserved both histories and had no file conflicts.
+- The earlier draft pull request attempt to `develop/llamrei-4` returned `Forbidden` from this cloud's GitHub API. Integration used the owner's explicit authorization and Git transport.
 
 ## Implemented and verified so far
 
@@ -38,7 +37,7 @@ These checks used synthetic fixtures. The current test entry point isolates SQLi
 
 ## How the next AI should continue
 
-- Start from the published Ascension branch and verify current `HEAD`, remote refs, and working tree. Create a scoped branch for the next implementation batch. The `develop/llamrei-4` ref in this snapshot is older than the Ascension work.
+- Start from `main` and verify current `HEAD`, `origin/main`, and the working tree before each implementation batch. The owner chose direct work on `main`.
 - Read the relevant source and tests before editing. Preserve persisted IDs, the SQLite database and vault, existing API behavior, and the web and Android entry points. Do not use real user data in fixtures or commit credentials.
 - Run the checks that apply to the change. Web commands are `npm ci`, `npm run typecheck`, `npm test`, `npm run build`, `npm run verify:production`, and `npm run verify:browser`. Browser checks require Playwright Chromium or `LLAMREI_TEST_CHROMIUM` pointing to an installed Chromium. Android packaging is in `.github/workflows/ascension-android.yml`. Report native or live checks only when actually run.
-- After each batch, record the exact change, commit, commands and results, remaining gate, and any blocker in [Ascension progress](ASCENSION_PROGRESS.md). Update this handoff snapshot when the branch, verified state, or next work changes. Make a meaningful commit and publish only the scoped review branch. Do not merge into `main` automatically.
+- After each batch, record the exact change, commit, commands and results, remaining gate, and any blocker in [Ascension progress](ASCENSION_PROGRESS.md). Update this handoff snapshot when the verified state or next work changes. Make a meaningful commit and push the tested batch to `main`.

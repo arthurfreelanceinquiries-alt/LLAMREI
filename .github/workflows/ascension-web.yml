@@ -2,9 +2,9 @@ name: Ascension web checks
 
 on:
   pull_request:
-    branches: [develop/llamrei-4, main]
+    branches: [main]
   push:
-    branches: [develop/llamrei-4, main, 'ascension/**']
+    branches: [main]
   workflow_dispatch:
 
 permissions:

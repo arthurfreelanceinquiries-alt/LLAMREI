@@ -2,10 +2,10 @@ name: Ascension Android packaging
 
 on:
   pull_request:
-    branches: [develop/llamrei-4, main, 'ascension/**']
+    branches: [main]
     paths: ['android-widgets/**', '.github/workflows/ascension-android.yml']
   push:
-    branches: [develop/llamrei-4, main, 'ascension/**']
+    branches: [main]
     paths: ['android-widgets/**', '.github/workflows/ascension-android.yml']
   workflow_dispatch:
 
