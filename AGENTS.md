@@ -3,6 +3,8 @@
 ## Mission
 Evolve LLAMREI into a premium, local-first personal JARVIS and human-governed agentic operating system. Read docs/LLAMREI_4_MASTER_UPGRADE_PLAN.md and docs/LLAMREI_DESIGN_SYSTEM.md before implementation. Existing code and data are the source of truth; the plan is a target, not a claim of implemented functionality.
 
+Read docs/ASCENSION_HANDOFF.md for the latest AI handoff snapshot, then verify its branch and test claims against the repository. Keep it current when a batch changes the handoff state.
+
 ## Development workflow
 - Work from develop/llamrei-4 on scoped feature branches; do not push or merge to main without owner authorization.
 - Inspect README, DOKUMEN_INDUK_LLAMREI.md, PRD, roadmap, package.json, schema/migrations, and existing tests before editing.

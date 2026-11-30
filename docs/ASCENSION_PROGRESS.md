@@ -250,3 +250,7 @@ Tauri package verification still needs a Linux Rust and GTK/WebKit toolchain. So
 The commit titled `fix(ui): strengthen document preview field contrast` applies the theme's accent border to the title and preview fields in the document capture dialog. The Playwright check measures each field boundary against its fill and the dialog panel. The existing Obsidian build failed the new assertion at 1.35:1. The corrected build measured a minimum of 4.00:1 in Obsidian and 4.07:1 in light mode. Light command palette and document dialog text passed the scoped contrast review. Both updated preview screenshots were inspected.
 
 Typecheck, all 88 server tests, production build, production checks, and Chromium passed. The workspace database checksum was unchanged. GitHub Actions completed both checks successfully at `a895c4b` before this CSS change. [Web run](https://github.com/arthurfreelanceinquiries-alt/LLAMREI/actions/runs/46397696612) · [Android run](https://github.com/arthurfreelanceinquiries-alt/LLAMREI/actions/runs/46397696611)
+
+## Phase 11 batch 8 — AI handoff
+
+The commit titled `docs(ascension): add AI handoff snapshot` adds [the AI handoff](ASCENSION_HANDOFF.md) and links it from `AGENTS.md`. It records the published branch, verified batches, data preservation context, open acceptance gates, and next working steps for another AI. The web CI for `e3c78bd` completed successfully after the prior progress entry. This documentation batch changed no runtime code. The Markdown links, repository refs, and whitespace were checked.
