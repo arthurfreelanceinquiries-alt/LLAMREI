@@ -4,6 +4,7 @@ import {
   ChartNoAxesCombined,
   ClipboardList,
   Clock3,
+  FileSearch,
   Folder,
   GitBranch,
   Inbox,
@@ -17,6 +18,7 @@ import {
   Smartphone,
   SquareArrowOutUpRight,
   Target,
+  Wallet,
   type LucideIcon,
 } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
@@ -124,6 +126,7 @@ export function LeftClickUpSidebar({
         { id: 'clickup', icon: ClipboardList, label: 'Manajemen Tugas', count: openTaskCount, countLabel: 'tugas terbuka' },
         { id: 'calendar', icon: CalendarDays, label: 'Kalender & Alarm', count: armedAlarmCount, countLabel: 'alarm aktif' },
         { id: 'knowledge', icon: BookOpen, label: 'Knowledge Vault' },
+        { id: 'research', icon: FileSearch, label: 'Riset & Sitasi' },
         { id: 'automation', icon: GitBranch, label: 'Misi & Otomasi' },
       ],
     },
@@ -139,6 +142,7 @@ export function LeftClickUpSidebar({
       title: 'Personal',
       items: [
         { id: 'journal', icon: ChartNoAxesCombined, label: 'Jurnal Trading' },
+        { id: 'finance', icon: Wallet, label: 'Keuangan' },
         { id: 'goals', icon: Target, label: 'Goals & Life OS' },
       ],
     },

@@ -1,9 +1,10 @@
 import type { AiProviderId } from '../../shared/ai-protocol';
+import type { TradingPerformance } from '../../shared/trading-performance';
 export type { AiProviderId } from '../../shared/ai-protocol';
 
 export type ThemeId = 'tactical' | 'hybrid' | 'obsidian' | 'bento' | 'light';
 
-export type NavTab = 'morning' | 'clickup' | 'calendar' | 'knowledge' | 'automation' | 'inbox' | 'phonehub' | 'scheduler' | 'watags' | 'journal' | 'goals' | 'integrations';
+export type NavTab = 'morning' | 'clickup' | 'calendar' | 'knowledge' | 'research' | 'automation' | 'inbox' | 'phonehub' | 'scheduler' | 'watags' | 'journal' | 'finance' | 'goals' | 'integrations';
 
 export interface AiModelOption {
   id: string;
@@ -337,6 +338,7 @@ export interface ChatMessageItem {
   content: string;
   approval_card_json: string | null;
   source_refs_json?: string | null;
+  memory_refs_json?: string | null;
   model_used: string | null;
   created_at: string;
 }
@@ -417,6 +419,8 @@ export interface TradingJournalEntryItem {
   take_profit: number | null;
   r_multiple: number;
   pnl_usd: number;
+  pnlAvailable: boolean;
+  source: 'record' | 'example';
   outcome: 'win' | 'loss' | 'breakeven' | 'open';
   emotion: 'calm' | 'focused' | 'fomo' | 'revenge' | 'hesitant' | 'tilted';
   setup_reason: string;
@@ -427,6 +431,7 @@ export interface TradingJournalEntryItem {
 
 export interface TradingJournalState {
   entries: TradingJournalEntryItem[];
+  performance: TradingPerformance;
   stats: {
     totalTrades: number;
     closedTrades: number;

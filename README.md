@@ -80,10 +80,18 @@ start-llamrei.bat
 ```
 
 ### 4. Menjalankan Pengujian Otomatis (Test Suite)
+
 ```bash
+npm ci
+npm run typecheck
 npm test
+npm run build
+npm run verify:production
+npx playwright install --only-shell chromium
+npm run verify:browser
 ```
-*Memverifikasi 16 suite pengujian end-to-end: Baileys WA, ClickUp sync, Auto-DND, Mobile Widget reconciliation, Approval gates, Trading journal, CSV safety, dan event proposal gates.*
+
+Verifikasi produksi memeriksa aset JavaScript, autentikasi, dan integritas SQLite lewat server loopback. Pengujian browser membuka build produksi pada 360, 768, dan 1440 px. Keduanya memakai database sementara dan data uji. Gunakan `LLAMREI_TEST_CHROMIUM` untuk menentukan executable Chromium yang sudah terpasang. Tetapkan `LLAMREI_TEST_SCREENSHOTS` ke direktori keluaran jika ingin menyimpan tangkapan layar fixture.
 
 ---
 

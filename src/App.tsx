@@ -1,12 +1,14 @@
 import { X } from 'lucide-react';
-import { lazy, useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import type { MobileSyncReceipt } from '../shared/mobile-sync';
 import { CalendarAndAlarmView, type CalendarTarget } from './components/alarms/CalendarAndAlarmView';
 import { HardAlarmOverlayModal } from './components/alarms/HardAlarmOverlayModal';
 import { ClickUpWorkspaceView } from './components/clickup/ClickUpWorkspaceView';
 import { TaskDetailDrawer } from './components/clickup/TaskDetailDrawer';
 import { GoalsAndLifeOsView } from './components/goals/GoalsAndLifeOsView';
+import { InboxView } from './components/inbox/InboxView';
 import { LeftClickUpSidebar } from './components/layout/LeftClickUpSidebar';
-import { RightLlamreiDrawer, type CopilotDraft } from './components/layout/RightLlamreiDrawer';
+import type { CopilotDraft } from './components/layout/RightLlamreiDrawer';
 import { TopCommandBar } from './components/layout/TopCommandBar';
 import { ScheduledChatCenter } from './components/messaging/ScheduledChatCenter';
 import { WaTagInboxView } from './components/messaging/WaTagInboxView';
@@ -14,7 +16,6 @@ import { CommandPaletteModal } from './components/modals/CommandPaletteModal';
 import { SettingsModal } from './components/modals/SettingsModal';
 import { MorningBentoView } from './components/morning/MorningBentoView';
 import { PhoneHubView, type PhoneCommandFeedback } from './components/phonehub/PhoneHubView';
-import { TradingJournalView } from './components/trader/TradingJournalView';
 import { IntegrationsHubView } from './components/integrations/IntegrationsHubView';
 import { FocusedChatModal } from './components/watags/FocusedChatModal';
 import { Control } from './components/ui/Control';
@@ -34,8 +35,11 @@ import type {
 } from './types/llamrei';
 
 const MemoryVault = lazy(() => import('./components/memory/MemoryVault').then(({ MemoryVault }) => ({ default: MemoryVault })));
-const InboxView = lazy(() => import('./components/inbox/InboxView').then(({ InboxView }) => ({ default: InboxView })));
 const AutomationCenter = lazy(() => import('./components/automation/AutomationCenter').then(({ AutomationCenter }) => ({ default: AutomationCenter })));
+const RightLlamreiDrawer = lazy(() => import('./components/layout/RightLlamreiDrawer').then(({ RightLlamreiDrawer }) => ({ default: RightLlamreiDrawer })));
+const TradingJournalView = lazy(() => import('./components/trader/TradingJournalView').then(({ TradingJournalView }) => ({ default: TradingJournalView })));
+const ResearchView = lazy(() => import('./components/research/ResearchView').then(({ ResearchView }) => ({ default: ResearchView })));
+const FinanceView = lazy(() => import('./components/finance/FinanceView').then(({ FinanceView }) => ({ default: FinanceView })));
 
 function DashboardShell() {
   const [data, setData] = useState<BootstrapPayload | null>(null);
@@ -293,6 +297,7 @@ function DashboardShell() {
   };
 
   const copilot = copilotOpen ? (
+    <Suspense fallback={<p role="status" className="p-3 text-sm text-[var(--text-secondary)]">Memuat JARVIS…</p>}>
       <RightLlamreiDrawer
         messages={data.chatMessages}
         auditLogs={data.auditLogs}
@@ -305,6 +310,11 @@ function DashboardShell() {
         onClearContext={(expected) => setPendingContext((current) => expected && current !== expected ? current : null)}
         onSendPrompt={sendPromptToLlamrei}
         onOpenMemory={openMemory}
+        onNavigateWorkspace={(tab) => {
+          navigateTab(tab);
+          if (isCompact) setCopilotOpen(false);
+          requestAnimationFrame(() => document.getElementById('workspace-main')?.focus());
+        }}
         onOpenIntegrations={() => {
           setActiveTab('integrations');
           if (isCompact) setCopilotOpen(false);
@@ -319,6 +329,7 @@ function DashboardShell() {
           await loadBootstrap();
         }}
       />
+    </Suspense>
   ) : null;
 
   const sidebar = (
@@ -559,6 +570,15 @@ function DashboardShell() {
             </WorkspaceSection>
           )}
 
+          {activeTab === 'research' && (
+            <WorkspaceSection>
+              <ResearchView documents={data.workspaceDocs} onOpenDocument={setOpenDocumentId} onDocumentSaved={(id) => {
+                void loadBootstrap().then(() => setOpenDocumentId(id))
+                  .catch(() => setToast({ text: 'Dokumen tersimpan. Muat ulang untuk membukanya.' }));
+              }} />
+            </WorkspaceSection>
+          )}
+
           {activeTab === 'phonehub' && (
             <PhoneHubView
               apiConfigured={data.phoneHub.apiConfigured}
@@ -642,8 +662,11 @@ function DashboardShell() {
                 return res;
               }}
               onReconcileMobileOutbox={async (mutations) => {
-                await apiRequest('/api/mobile-widget/reconcile', { method: 'POST', body: { mutations } });
-                await loadBootstrap();
+                const receipt = await apiRequest<MobileSyncReceipt>('/api/mobile-widget/reconcile', {
+                  method: 'POST', body: { mutations, acknowledgementMode: 'per_item' },
+                });
+                void loadBootstrap().catch(() => undefined);
+                return receipt;
               }}
               onToggleTaskDone={async (task: TaskItem) => {
                 await apiRequest(`/api/workspace/tasks/${task.id}`, {
@@ -687,12 +710,10 @@ function DashboardShell() {
           )}
 
           {activeTab === 'inbox' && (
-            <WorkspaceSection>
-              <InboxView contacts={data.contacts} version={inboxVersion} onOpenIntegrations={() => navigateTab('integrations')} onOpenScheduled={() => {
-                navigateTab('scheduler');
-                void loadBootstrap().catch(() => undefined);
-              }} />
-            </WorkspaceSection>
+            <InboxView contacts={data.contacts} version={inboxVersion} onOpenIntegrations={() => navigateTab('integrations')} onOpenScheduled={() => {
+              navigateTab('scheduler');
+              void loadBootstrap().catch(() => undefined);
+            }} />
           )}
 
           {activeTab === 'automation' && (
@@ -805,18 +826,26 @@ function DashboardShell() {
           )}
 
           {activeTab === 'journal' && (
-            <TradingJournalView
-              journal={data.tradingJournal}
-              onCreateEntry={async (input) => {
-                await apiRequest('/api/journal', { method: 'POST', body: input });
-                await loadBootstrap();
-              }}
-              onDeleteEntry={async (id) => {
-                await apiRequest(`/api/journal/${id}`, { method: 'DELETE' });
-                await loadBootstrap();
-              }}
-              onAskLlamreiPattern={prepareCopilotDraft}
-            />
+            <WorkspaceSection>
+              <TradingJournalView
+                journal={data.tradingJournal}
+                onCreateEntry={async (input) => {
+                  await apiRequest('/api/journal', { method: 'POST', body: input });
+                  await loadBootstrap();
+                }}
+                onDeleteEntry={async (id) => {
+                  await apiRequest(`/api/journal/${id}`, { method: 'DELETE' });
+                  await loadBootstrap();
+                }}
+                onAskLlamreiPattern={prepareCopilotDraft}
+              />
+            </WorkspaceSection>
+          )}
+
+          {activeTab === 'finance' && (
+            <WorkspaceSection>
+              <FinanceView documents={data.workspaceDocs} onOpenDocument={setOpenDocumentId} />
+            </WorkspaceSection>
           )}
 
           {activeTab === 'goals' && (

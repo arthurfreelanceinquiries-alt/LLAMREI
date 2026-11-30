@@ -509,7 +509,7 @@ function isLoopbackModelEndpoint(endpoint: string): boolean {
   }
 }
 
-export function ollamaNativeEndpoint(baseUrl: string, path: 'tags' | 'embed'): string | null {
+export function ollamaNativeEndpoint(baseUrl: string, path: 'tags' | 'embed' | 'show' | 'chat'): string | null {
   if (!isLoopbackModelEndpoint(baseUrl)) return null;
   const url = new URL(baseUrl);
   url.pathname = `${url.pathname.replace(/\/$/, '').replace(/\/v1$/, '')}/api/${path}`;

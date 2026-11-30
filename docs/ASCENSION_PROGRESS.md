@@ -10,7 +10,10 @@ Baseline source: `7797785`. Work starts from `develop/llamrei-4` at `01c1263` on
 - [x] Phase 05 Knowledge Vault and personal memory local acceptance.
 - [x] Phase 06 Unified Inbox and Composio local acceptance.
 - [x] Phase 07 Sentinel, Mission Control and Automation Studio local acceptance.
-- [ ] Phases 08–11 per master plan.
+- [x] Phase 08 voice, vision and allowlisted workspace navigation local acceptance.
+- [ ] Phase 09 Trading Pro, Academic OS, Finance, Life OS, CRM, research and document intelligence.
+- [ ] Phase 10 Android companion, trusted devices and private host.
+- [ ] Phase 11 packaging, performance, accessibility, CI and release review.
 
 ## Phase 00
 
@@ -137,3 +140,117 @@ The commit titled `feat(automation): add visual rules and mission review` adds a
 Typecheck, the production build and all 70 server tests passed. The lazy workspace chunk measured 4.97 kB gzipped. Chromium with outbound access disabled exercised step reordering, dry run without writes, a lost save response followed by a deduplicated retry, exact step approval, Sentinel's task event, and cancellation with zero scheduled messages. Sidebar navigation and detail focus were exercised with the keyboard. Inspected Obsidian screenshots at 360, 768 and 1440 px and light screenshots at 1440 px had no horizontal overflow. Scoped axe checks reported zero automated violations and marked the rule dialog's contrast for manual review.
 
 The worker executes a closed set of local actions. External automation and live connector messaging were outside development validation. Phase 08 starts with explicit local media controls.
+
+## Phase 08 batch 1 — explicit voice permissions
+
+The commit titled `feat(voice): require explicit audio routes and add stop controls` adds a JARVIS microphone dialog. Local dictation requests the browser's on-device Indonesian recognizer. If the language pack or API is absent, the microphone dialog explains the state and offers the existing browser service with separate consent. Dictation ends after one utterance or a bounded timeout. It appends text to the composer for review. Local playback selects a voice marked local by the browser. Browser-hosted playback requires explicit session consent, and memory-based answers require a local voice. The drawer shows active media and supports immediate stop. Hiding the tab or closing JARVIS releases active audio.
+
+Typecheck, production build and 70 server tests passed. Chromium with synthetic Web Speech objects and outbound traffic blocked verified opt-in before recognition, voice selection, transcription into a draft without send, cancellation and late-result rejection, missing packs, opt-in browser dictation and release on a hidden tab. Inspected screenshots at 360, 768 and 1440 px included Obsidian and light mode. The scoped permission dialog reported zero automated axe violations and flagged manual contrast review. Real microphone, browser speech service and local language packs remain unverified. Next is previewed visual input to loopback Ollama.
+
+## Phase 08 batch 2 — previewed images and loopback vision
+
+The commit titled `feat(vision): analyze reviewed frames through local Ollama` adds an on-demand JARVIS panel for image files, display sharing and camera. An explicit action starts each video source and shows its active state. Capturing one frame, leaving the panel, hiding the tab or reaching the preview timeout releases the tracks. Files and frames become bounded JPEG previews. A separate analysis action sends the preview and question to the configured loopback Ollama daemon. The server requires an installed model that reports vision capability, refuses hosted aliases and displays only complete replies. Image and answer state live in the panel.
+
+Typecheck, the production build and 73 server tests passed. Tests covered input and model denial, no cloud fallback, single-image requests, cancellation, and no writes to chat history. Chromium verified visual previews, equality of preview and submitted frame, text-model denial, the offline state and track release with synthetic canvas streams, including permission arriving after panel dismissal. Inspected screenshots at 360, 768 and 1440 px in Obsidian and at 1440 px in light mode fit the viewport. Scoped axe scans reported zero automated violations. The lazy vision chunk measured 3.38 kB gzipped. Real camera and screen permissions and live Ollama vision performance still need validation.
+
+## Phase 08 batch 3 — reviewed workspace navigation
+
+The commit titled `feat(copilot): confirm allowlisted workspace navigation` recognizes exact navigation commands from the JARVIS composer. It previews the destination and waits for a click before changing views. The action set covers six LLAMREI views and runs in the client. It accepts no URLs, arguments or chained actions. Escape from the confirmation returns to the existing draft, including inside the compact JARVIS drawer. The main bundle loads JARVIS on demand.
+
+Typecheck, production build and 74 server tests passed. The main JavaScript chunk measured 134.51 kB gzipped and JARVIS measured 7.34 kB. Chromium verified cancellation, focus, confirmed navigation to the calendar and inbox, and zero API writes. Rechecked voice and vision fixtures after splitting the bundle. Inspected confirmation screenshots at 360, 768 and 1440 px in Obsidian and at 1440 px in light mode. Scoped axe scans reported zero automated violations and flagged the light dialog's contrast for manual review.
+
+The local media and workspace navigation workflows passed with fixtures. Wake-word listening, general browser interaction and real device validation remain open. GitHub GraphQL returned Forbidden when creating a draft PR. Published scoped branches are available for review. Phase 09 begins by separating recorded trading results from journal examples.
+
+## Phase 09 batch 1 — trading provenance and realized metrics
+
+The commit titled `feat(trading): calculate performance from recorded journal results` preserves the two built-in examples and tags their source in the API. It excludes them from journal statistics and JARVIS analysis. The realized report uses closed entries with known PnL to calculate net PnL, mean PnL per trade, profit factor, drawdown in journal order, and results by session and setup. It records whether new entries include PnL and displays unavailable ratios as missing. Emotion summaries describe observations in the journal. Request identities deduplicate creation retries.
+
+Typecheck and 77 server tests passed. The new cases covered seed exclusion, report arithmetic, omitted versus explicit zero, incomplete legacy entries, stable retry identity and numeric validation. A disposable Phase 08 backup migrated through 013 once, preserved its recorded trade and examples, and restored a newly recorded zero with the same provenance. SQLite integrity and foreign-key checks passed. The responsive journal is the next batch.
+
+## Phase 09 batch 2 — trading journal workspace
+
+The commit titled `feat(trading): show recorded performance and example provenance` presents realized metrics, missing PnL, sample sizes and recorded breakdowns. The form starts with blank prices and results, supports stop loss and take profit records, and retains input on a failed response. Built-in examples remain viewable in a dedicated section. Deletion requires confirmation. The JARVIS action prepares a review prompt using the reported sample size.
+
+Typecheck, the production build and 77 server tests passed. The journal loads on demand at 3.55 kB gzipped. Chromium with synthetic entries verified empty metrics, visible examples, an exact save retry after a simulated lost response, missing PnL, computed results, deletion confirmation and the JARVIS draft. Inspected Obsidian screenshots at 360, 768 and 1440 px and light screenshots at 1440 px fit the viewport. Scoped axe checks reported zero automated violations. Broker statement imports and live financial account validation remain open. Next is DOI-based research provenance.
+
+## Phase 09 batch 3 — DOI provenance and local document links
+
+The commit titled `feat(research): save verified DOI metadata and document links` resolves an explicit DOI through Crossref. It checks that the response covers the exact DOI, previews the metadata and binds saving to the preview. Saved items include the DOI and Crossref links, verification time, available authors and publication year, and a plain-text journal citation when the source provides journal metadata. A reference can link to existing workspace documents. Lookup sends the DOI alone. Saved references and their document links remain readable offline.
+
+Typecheck, production build and 79 server tests passed. Browser fixtures covered successful lookup, missing DOI, preview without writes, saving, linked document navigation, search and copying the exact citation. The lazy research chunk measured 2.70 kB gzipped. Inspected screenshots at 360, 768 and 1440 px in Obsidian and at 1440 px in light mode fit the viewport. Scoped axe checks reported zero automated violations. A disposable backup migrated through 014 once, preserved its workspace document and restored a saved citation with its link. SQLite integrity and foreign keys passed. The cloud proxy denied the public Crossref smoke request with 403. Live Crossref compatibility and document-format extraction remain open.
+
+## Phase 09 batch 4 — personal cash flow and trading capital
+
+The commit titled `feat(finance): track local cash flow, budgets and bills` adds a monthly local ledger with separate personal and trading books and separate IDR and USD totals. Integer minor units preserve exact arithmetic. Planned bills are shown separately until the owner records an expense date. Budgets compare actual recorded expenses by category and entries can link to existing receipt documents. Request identity protects against duplicate entries after a lost response.
+
+Typecheck, production build and 82 server tests passed. Chromium exercised exact cents, lost-response retry, proof navigation, pending and recorded bills, budget updates and separation across books and currencies. The lazy Finance view measured about 3.43 kB gzipped. Inspected screenshots at 360, 768 and 1440 px in Obsidian and at 1440 px in light mode fit the viewport. Scoped axe checks reported zero automated violations. A disposable backup migrated once through 015 and restored the exact budget and expense along with the linked document. The integrations for real bank accounts and statements remain open. Next is reviewed local document extraction.
+
+## Phase 09 batch 5 — browser document extraction
+
+The commit titled `feat(docs): preview extracted local files before saving` adds browser extraction of textual PDF, DOCX, XLSX, UTF-8 text, Markdown and CSV. The review shows the filename and extracted text before the explicit workspace save. It reads cached spreadsheet results and reports formulas with missing results. Office archive expansion, row count, PDF pages, output length and request duration are bounded. Extracted text is stored with its source filename.
+
+A clean `npm ci`, typecheck, production build and 82 server tests passed. The npm production audit reported zero advisories for the resolved dependencies. PDF.js 6.5.438 is Apache-2.0 and fflate 0.8.3 is MIT. Both load on demand. The main bundle measured 133.31 kB gzipped. PDF extraction adds a 135.99 kB gzipped parser chunk and a 1.27 MB uncompressed worker only when requested. The Office chunk measured 5.51 kB gzipped.
+
+Chromium parsed generated binary files through the production app and confirmed the local PDF worker, DOCX table text, XLSX cached and missing results, CSV preview, rejection of malformed files and a PDF without a text layer, and explicit workspace save. Outbound requests were blocked during extraction. Inspected screenshots at 360, 768 and 1440 px in Obsidian and at 1440 px in light mode had no horizontal overflow. Scoped axe found zero automated violations and flagged dialog contrast for manual review. OCR and advanced document layout are outside this extraction batch. The broader academic workflow, account imports and live provider validation remain open. Phase 10 can independently improve durable offline acknowledgements.
+
+## Phase 10 batch 1 — durable mobile outbox receipts
+
+The commit titled `fix(mobile): commit offline actions with exact acknowledgements` validates outbox actions and returns a receipt for each item. A task or alarm change and its ledger row share a transaction. Replays bind to the original device label, target and normalized payload. A later action on the same target waits when an earlier one needs attention. Legacy clients receive all-or-nothing results so mixed batches cannot clear the entire queue. The web simulator removes confirmed IDs only. Android source changes request per-item receipts, preserve unacknowledged entries and refuse HTTP redirects.
+
+Typecheck, production build and 85 server tests passed. Tests covered mixed batches, rollback after a failed ledger insert, restart deduplication, rejection of changed replays, and authentication. Chromium with synthetic tasks exercised a lost response, partial receipt, successful deduplicated retry and retention after reload. Inspected Android queue controls at 360, 768 and 1440 px in Obsidian and at 1440 px in light mode. Scoped axe checks reported zero automated violations.
+
+The Android wrapper failed with `UnknownHostException` while fetching Gradle 8.9. Android SDK tooling was unavailable on this host. The Kotlin changes have source review only. An APK build, real alarm delivery, permission transitions, reboot, device revocation and Tailscale smoke tests remain open. Phase 11 can independently add a repeatable web release gate.
+
+## Phase 11 batch 1 — production checks and navigation latency
+
+The commit titled `test(release): verify production assets and tune inbox navigation` adds `npm run verify:production`. It starts the production server on loopback with a disposable SQLite database, checks browser bundle and worker media types, verifies forwarded request authentication and CSRF rejection, and checks database integrity. Office extraction uses a bundled same-origin worker. Chromium exercised the PDF and Office workers under a policy with `worker-src 'self'`, including a large DOCX preview capped at 80,000 characters.
+
+Typecheck, production build, production verification and all 85 server tests passed. Chromium reran the inbox and document workflows at 360, 768 and 1440 px. Scoped axe scans found zero automated violations and flagged dialog contrast for manual review. Rendering and measurements used Chromium 156, production assets, loopback fixtures and reduced motion. Twelve fresh browser contexts measured each interaction at 1440 × 900. Cold Overview reached its heading at p50 213.6 ms and p95 380 ms. Opening the command palette reached p50 15.9 ms and p95 17.2 ms. Inbox click to heading improved from p50 305.2 ms and p95 306.2 ms to p50 4.2 ms and p95 9.9 ms when Inbox moved into the entry bundle. The main bundle increased from 133.53 kB to 136.85 kB gzipped.
+
+Native app builds and full-device accessibility validation remain open. The current environment has no Android SDK or Rust packaging toolchain. Live connector and model checks documented above still require their supported hosts and accounts.
+
+## Phase 11 batch 2 — protect the workspace database during tests
+
+The commit titled `fix(test): isolate database imports and the regression suite` removes import-time database access from Baileys and makes the test entry point use an in-memory default. Baileys still loads persisted threads when the archive is requested. The regression tests verify that importing the server creates no database and that the archive follows the active connection.
+
+Earlier test imports opened the cloud workspace's default database before their fixtures ran. Additive migrations through 015 had already been applied. A read-only check reported SQLite integrity `ok` and zero foreign-key violations. The corrected suite passed all 87 tests with the default database checksum unchanged. Typecheck, focused direct execution of the regression tests and whitespace checks passed.
+
+## Phase 11 batch 3 — continuous integration and release evidence
+
+The commit titled `ci: add Ascension web verification workflow` adds a read-only GitHub Actions job for pull requests and changes to the review branches. It installs the locked dependencies, checks types, runs the server suite, builds Vite assets and verifies the production server. The workflow pins both actions by commit. YAML structure, permissions and step order were validated locally.
+
+A clean archive of `ebd0769` installed 195 packages from the verified npm cache and ran the complete sequence on Node 24.22.3. All 87 tests passed, and Vite and the production smoke passed with a 136.85 kB gzipped main bundle. The clean tree never created a default workspace database. The latest browser inbox regression passed after lazy archive loading was introduced.
+
+The web checks pass locally. A hosted Actions run, native packages and device checks, live provider and account verification, and owner release approval remain open.
+
+## Phase 11 batch 4 — repeatable SQLite recovery
+
+The commit titled `test(release): verify WAL backup and migration recovery` adds a recovery rehearsal to the server suite. It creates a disposable database at migration 009 and records synthetic changes in an uncheckpointed WAL. An online SQLite backup captures those changes. The test upgrades a copy through migration 015, then checks a reopen and a second restore. It verifies the migration ledger, integrity, foreign keys, linked task and document data, pending drafts, memory search, and finance amounts. The pre-upgrade backup stays byte-identical.
+
+Typecheck and all 88 server tests passed. The workspace's default database checksum was unchanged during the run.
+
+## Phase 11 batch 5 — browser regression in CI
+
+The commit titled `test(release): run browser regressions on Ascension branches` adds a Playwright check to the web workflow and includes `ascension/**` pushes. The production and browser checks share a loopback server with a temporary database, vault, and token. The browser uses synthetic data, blocks requests to external origins and prevents API writes.
+
+A clean archive on Node 24.22.3 passed `npm ci`, typecheck, all 88 server tests, the production build, and both production checks. It created no default workspace database. Chromium exercised Obsidian at 360, 768, and 1440 px, and light mode at 1440 px. It verified layout width, reduced motion, the command palette keyboard and focus flow, Inbox detail and search, and DOCX preview through the bundled Office worker. Synthetic captures of these views were inspected at all three widths. The main bundle remained 136.85 kB gzipped.
+
+Playwright 1.65.1 is an Apache-2.0 development dependency. The managed cloud returned 403 for its browser download, so the browser checks ran on system Chromium 156.0.8078.79. The hosted workflow installs Chromium Headless Shell through Playwright. Its triggers, permissions, and step order were checked locally. Hosted execution still needs confirmation.
+
+## Phase 11 batch 6 — Android package verification
+
+The commit titled `ci(android): verify APK and release bundle packaging` pins the Gradle 8.9 distribution checksum and adds a read-only Android workflow for changes to the Android project. The workflow builds a debug APK and an unsigned release AAB, verifies the APK signature, and checks the AAB archive and unsigned status.
+
+An isolated archive compiled the current Kotlin sources with Gradle 8.9, JDK 17, Android API 35, and Build Tools 34. The pinned wrapper accepted the official Gradle ZIP and rejected a mismatched ZIP. `./gradlew --offline --no-daemon --max-workers=2 :app:assembleDebug :app:bundleRelease` passed all 76 tasks. The APK had a valid debug v2 signature, minimum SDK 26, and target SDK 35. The unsigned AAB passed archive validation. `actionlint` passed for both workflows. Android Gradle Plugin 8.5.2 warns that it was tested through API 34. Physical-device behavior, owner signing, and hosted CI remain open.
+
+Tauri package verification still needs a Linux Rust and GTK/WebKit toolchain. Source inspection found that the packaged frontend uses relative API routes while the Tauri process launches a relative backend script. A packaged app needs a declared backend resource, a compatible Node runtime, and startup that reaches that backend from the bundled window. The configuration also needs a Linux bundle icon. Live provider and account checks and owner release approval remain open.
+
+## Phase 11 batch 7 — document dialog contrast
+
+The commit titled `fix(ui): strengthen document preview field contrast` applies the theme's accent border to the title and preview fields in the document capture dialog. The Playwright check measures each field boundary against its fill and the dialog panel. The existing Obsidian build failed the new assertion at 1.35:1. The corrected build measured a minimum of 4.00:1 in Obsidian and 4.07:1 in light mode. Light command palette and document dialog text passed the scoped contrast review. Both updated preview screenshots were inspected.
+
+Typecheck, all 88 server tests, production build, production checks, and Chromium passed. The workspace database checksum was unchanged. GitHub Actions completed both checks successfully at `a895c4b` before this CSS change. [Web run](https://github.com/arthurfreelanceinquiries-alt/LLAMREI/actions/runs/46397696612) · [Android run](https://github.com/arthurfreelanceinquiries-alt/LLAMREI/actions/runs/46397696611)
+
+## Phase 11 batch 8 — AI handoff
+
+The commit titled `docs(ascension): add AI handoff snapshot` adds [the AI handoff](ASCENSION_HANDOFF.md) and links it from `AGENTS.md`. It records the published branch, verified batches, data preservation context, open acceptance gates, and next working steps for another AI. The web CI for `e3c78bd` completed successfully after the prior progress entry. This documentation batch changed no runtime code. The Markdown links, repository refs, and whitespace were checked.

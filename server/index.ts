@@ -8,11 +8,14 @@ import { getModelLatency } from './ai/provider-metrics.ts';
 import { getDb, initDatabase } from './db/connection.ts';
 import { routeAutomation } from './automation/http.ts';
 import { startAutomationWorker } from './automation/missions.ts';
+import { routeFinance } from './finance/http.ts';
 import { routeInbox } from './inbox/http.ts';
+import { routeVision } from './vision/http.ts';
 import { createBrowserSessions } from './lib/browser-session.ts';
 import { HttpBadRequestError, readJsonBody, sendError, sendJson } from './lib/http.ts';
 import { sseBus } from './lib/sse.ts';
 import { routeMemory } from './memory/http.ts';
+import { routeResearch } from './research/http.ts';
 import { purgeExpiredMemory } from './memory/store.ts';
 import {
   createOrUpdateHardAlarm,
@@ -60,7 +63,7 @@ import {
   syncNotionCalendarDatabase,
   toggleSaveNewsArticle,
 } from './services/market.service.ts';
-import { getMobileWidgetSnapshot, reconcileMobileMutations, type MobileMutationItem } from './services/mobile-widget.service.ts';
+import { getMobileWidgetSnapshot, reconcileMobileMutations } from './services/mobile-widget.service.ts';
 import {
   connectNectarLinkViaTailscale,
   dismissPhoneNotification,
@@ -155,6 +158,7 @@ const DIST_DIR = path.resolve(__dirname, '..', 'dist');
 const MIME_MAP: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
@@ -186,6 +190,9 @@ async function routeApi(req: IncomingMessage, res: ServerResponse, pathname: str
   const method = req.method ?? 'GET';
   if (pathname === '/api/inbox' || pathname.startsWith('/api/inbox/')) return routeInbox(req, res, pathname);
   if (pathname === '/api/automation' || pathname.startsWith('/api/automation/')) return routeAutomation(req, res, pathname);
+  if (pathname === '/api/vision' || pathname.startsWith('/api/vision/')) return routeVision(req, res, pathname);
+  if (pathname.startsWith('/api/research/')) return routeResearch(req, res, pathname);
+  if (pathname === '/api/finance' || pathname.startsWith('/api/finance/')) return routeFinance(req, res, pathname);
   if (pathname === '/api/memory' || pathname.startsWith('/api/memory/')) return routeMemory(req, res, pathname);
 
   // Health & SSE
@@ -399,8 +406,8 @@ async function routeApi(req: IncomingMessage, res: ServerResponse, pathname: str
     return true;
   }
   if (method === 'POST' && pathname === '/api/mobile-widget/reconcile') {
-    const body = await readJsonBody<{ mutations: MobileMutationItem[] }>(req);
-    sendJson(res, 200, reconcileMobileMutations(body.mutations ?? []));
+    const body = await readJsonBody<{ mutations?: unknown; acknowledgementMode?: unknown } | null>(req);
+    sendJson(res, 200, reconcileMobileMutations(body?.mutations ?? [], body?.acknowledgementMode !== 'per_item'));
     return true;
   }
 
@@ -829,9 +836,10 @@ async function routeApi(req: IncomingMessage, res: ServerResponse, pathname: str
       emotion?: TradeEmotion;
       setupReason?: string;
       evaluationNote?: string;
+      requestId?: string;
     }>(req);
     const out = createTradingJournalEntry(body);
-    if (!out.ok) sendError(res, 400, out.error ?? 'Invalid journal entry');
+    if (!out.ok) sendError(res, out.status ?? 400, out.error ?? 'Invalid journal entry');
     else sendJson(res, 201, out.entry);
     return true;
   }
