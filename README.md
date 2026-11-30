@@ -87,9 +87,11 @@ npm run typecheck
 npm test
 npm run build
 npm run verify:production
+npx playwright install --only-shell chromium
+npm run verify:browser
 ```
 
-Pengujian server dan verifikasi produksi memakai data uji. Verifikasi produksi membuka hasil build lewat server loopback dan memeriksa aset JavaScript, autentikasi dan integritas SQLite sebelum membersihkan data uji.
+Verifikasi produksi memeriksa aset JavaScript, autentikasi, dan integritas SQLite lewat server loopback. Pengujian browser membuka build produksi pada 360, 768, dan 1440 px. Keduanya memakai database sementara dan data uji. Gunakan `LLAMREI_TEST_CHROMIUM` untuk menentukan executable Chromium yang sudah terpasang. Tetapkan `LLAMREI_TEST_SCREENSHOTS` ke direktori keluaran jika ingin menyimpan tangkapan layar fixture.
 
 ---
 

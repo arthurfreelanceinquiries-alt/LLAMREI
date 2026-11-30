@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [develop/llamrei-4, main]
   push:
-    branches: [develop/llamrei-4, main]
+    branches: [develop/llamrei-4, main, 'ascension/**']
   workflow_dispatch:
 
 permissions:
@@ -27,3 +27,5 @@ jobs:
       - run: npm test
       - run: npm run build
       - run: npm run verify:production
+      - run: npx playwright install --with-deps --only-shell chromium
+      - run: npm run verify:browser

@@ -228,3 +228,11 @@ The web checks pass locally. A hosted Actions run, native packages and device ch
 The commit titled `test(release): verify WAL backup and migration recovery` adds a recovery rehearsal to the server suite. It creates a disposable database at migration 009 and records synthetic changes in an uncheckpointed WAL. An online SQLite backup captures those changes. The test upgrades a copy through migration 015, then checks a reopen and a second restore. It verifies the migration ledger, integrity, foreign keys, linked task and document data, pending drafts, memory search, and finance amounts. The pre-upgrade backup stays byte-identical.
 
 Typecheck and all 88 server tests passed. The workspace's default database checksum was unchanged during the run.
+
+## Phase 11 batch 5 — browser regression in CI
+
+The commit titled `test(release): run browser regressions on Ascension branches` adds a Playwright check to the web workflow and includes `ascension/**` pushes. The production and browser checks share a loopback server with a temporary database, vault, and token. The browser uses synthetic data, blocks requests to external origins and prevents API writes.
+
+A clean archive on Node 24.22.3 passed `npm ci`, typecheck, all 88 server tests, the production build, and both production checks. It created no default workspace database. Chromium exercised Obsidian at 360, 768, and 1440 px, and light mode at 1440 px. It verified layout width, reduced motion, the command palette keyboard and focus flow, Inbox detail and search, and DOCX preview through the bundled Office worker. Synthetic captures of these views were inspected at all three widths. The main bundle remained 136.85 kB gzipped.
+
+Playwright 1.65.1 is an Apache-2.0 development dependency. The managed cloud returned 403 for its browser download, so the browser checks ran on system Chromium 156.0.8078.79. The hosted workflow installs Chromium Headless Shell through Playwright. Its triggers, permissions, and step order were checked locally. Hosted execution still needs confirmation.

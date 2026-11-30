@@ -1,37 +1,11 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
-import { once } from 'node:events';
-import { mkdtemp, readdir, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { readdir } from 'node:fs/promises';
 import { gzipSync } from 'node:zlib';
+import { startProductionFixture } from './production-fixture.mjs';
 
 const files = await readdir(new URL('../dist/assets/', import.meta.url));
-const temp = await mkdtemp(join(tmpdir(), 'llamrei-production-'));
-const actualFetch = globalThis.fetch;
-Object.assign(process.env, {
-  LLAMREI_DB_PATH: join(temp, 'test.sqlite'),
-  LLAMREI_VAULT_DIR: join(temp, 'vault'),
-  LLAMREI_API_TOKEN: randomUUID(),
-  LLAMREI_DISABLE_LIBSECRET: '1',
-  LLAMREI_DISABLE_CLI_AI: '1',
-});
-let origin;
-globalThis.fetch = (input, options) => {
-  const url = new URL(typeof input === 'string' ? input : input.url ?? input.href);
-  if (url.origin !== origin) throw new Error('Production verification permits only the fixture server.');
-  return actualFetch(input, { ...options, redirect: 'error' });
-};
-
-let app;
-let closeDatabase;
+const { origin, token, database, close } = await startProductionFixture();
 try {
-  const database = await import('../server/db/connection.ts');
-  closeDatabase = database.closeDb;
-  const { createLlamreiServer } = await import('../server/index.ts');
-  app = createLlamreiServer().listen(0, '127.0.0.1');
-  await once(app, 'listening');
-  origin = `http://127.0.0.1:${app.address().port}`;
   const request = (path, options) => fetch(origin + path, options);
   const html = await request('/');
   assert.equal(html.status, 200);
@@ -55,7 +29,7 @@ try {
   const forwarded = { 'X-Forwarded-For': '198.51.100.10', 'X-Forwarded-Proto': 'https' };
   assert.equal((await request('/api/health', { headers: forwarded })).status, 401);
   const authenticated = await request('/api/health', {
-    headers: { ...forwarded, Authorization: `Bearer ${process.env.LLAMREI_API_TOKEN}` },
+    headers: { ...forwarded, Authorization: `Bearer ${token}` },
   });
   assert.equal(authenticated.status, 200);
   assert.equal((await authenticated.json()).ok, true);
@@ -71,7 +45,5 @@ try {
   assert.equal(db.prepare('PRAGMA integrity_check').get()?.integrity_check, 'ok');
   console.log(`Production checks passed. Main JavaScript ${(entrySize / 1000).toFixed(2)} kB gzip.`);
 } finally {
-  if (app?.listening) await new Promise((resolve) => app.close(resolve));
-  closeDatabase?.();
-  await rm(temp, { recursive: true, force: true });
+  await close();
 }
