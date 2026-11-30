@@ -58,6 +58,26 @@ async function checkFocus(locator, label) {
   assert.equal(await locator.evaluate((element) => document.activeElement === element), true, label);
 }
 
+async function checkFieldBoundary(field) {
+  const contrast = await field.evaluate((element) => {
+    function luminance(color) {
+      const channels = color.match(/[\d.]+/g).slice(0, 3).map((channel) => {
+        const srgb = Number(channel) / 255;
+        return srgb <= 0.04045 ? srgb / 12.92 : ((srgb + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
+    }
+    const fieldStyle = getComputedStyle(element);
+    const border = luminance(fieldStyle.borderTopColor);
+    const panel = luminance(getComputedStyle(element.closest('dialog')).backgroundColor);
+    const fill = luminance(fieldStyle.backgroundColor);
+    const ratio = (background) => (Math.max(border, background) + 0.05) / (Math.min(border, background) + 0.05);
+    return Math.min(ratio(panel), ratio(fill));
+  });
+  assert.ok(contrast >= 3, `Document field boundary must reach 3:1 contrast, measured ${contrast.toFixed(2)}:1`);
+  return contrast;
+}
+
 async function navigate(page, name) {
   const nav = page.getByRole('navigation', { name: 'Navigasi utama' });
   if (!await nav.isVisible()) {
@@ -155,6 +175,9 @@ async function checkDocumentPreview(page, origin, capture) {
   assert.match(worker.headers()['content-type'], /application\/javascript/);
   const preview = dialog.getByRole('textbox', { name: 'Teks pratinjau' });
   assert.equal(await preview.inputValue(), documentText);
+  const titleContrast = await checkFieldBoundary(dialog.getByRole('textbox', { name: 'Judul workspace' }));
+  const previewContrast = await checkFieldBoundary(preview);
+  console.log(`Document field boundary contrast ${Math.min(titleContrast, previewContrast).toFixed(2)}:1`);
   await capture('document-preview');
   await page.keyboard.press('Escape');
   await dialog.waitFor({ state: 'hidden' });

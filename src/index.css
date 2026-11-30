@@ -387,3 +387,4 @@ html[data-theme="tactical"], html[data-theme="hybrid"], html[data-theme="bento"]
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-card);
 }
+.document-capture-dialog .ds-field { border-color: var(--border-accent); }

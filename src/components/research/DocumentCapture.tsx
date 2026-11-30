@@ -57,7 +57,7 @@ export function DocumentCapture({ onClose, onSaved }: { onClose: () => void; onS
     finally { setMode(undefined); }
   }
 
-  return <DialogPanel label="Ekstrak dokumen" className="workspace-form-dialog" onClose={() => { if (mode !== 'saving') onClose(); }}>
+  return <DialogPanel label="Ekstrak dokumen" className="workspace-form-dialog document-capture-dialog" onClose={() => { if (mode !== 'saving') onClose(); }}>
     <form className="space-y-3 p-4 sm:p-5" onSubmit={(event) => { event.preventDefault(); void save(); }}>
       <h2 className="flex items-center gap-2 text-lg font-semibold"><FileText size={18} aria-hidden="true" /> Ekstrak dokumen</h2>
       <Control className="ds-control--outline" disabled={Boolean(mode)} onClick={() => picker.current?.click()}>{preview ? 'Ganti file' : 'Pilih file'}</Control>
