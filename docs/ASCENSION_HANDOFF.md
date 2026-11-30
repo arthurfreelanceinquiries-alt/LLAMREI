@@ -13,6 +13,7 @@ Snapshot written on 30 November 2026 WIB. This file is a starting point for the 
 
 - Repository is `arthurfreelanceinquiries-alt/LLAMREI`.
 - The owner authorized a single `main` workflow on 30 November 2026. The Phase 00–11 branch history was integrated with merge commit `09c1140`. Check the current remote `main` before new work.
+- Integration and workflow guidance were published at `a0ddc6c`. Every previous remote development and Ascension branch was verified as an ancestor of `main` before deletion. The remote and local branch lists contained only `main` after cleanup.
 - The previous implementation branch was `ascension/release-regression` at `702d209`. Before integration, remote `main` was `a57f3d6`. The merge preserved both histories and had no file conflicts.
 - The earlier draft pull request attempt to `develop/llamrei-4` returned `Forbidden` from this cloud's GitHub API. Integration used the owner's explicit authorization and Git transport.
 
