@@ -222,3 +222,9 @@ The commit titled `ci: add Ascension web verification workflow` adds a read-only
 A clean archive of `ebd0769` installed 195 packages from the verified npm cache and ran the complete sequence on Node 24.22.3. All 87 tests passed, and Vite and the production smoke passed with a 136.85 kB gzipped main bundle. The clean tree never created a default workspace database. The latest browser inbox regression passed after lazy archive loading was introduced.
 
 The web checks pass locally. A hosted Actions run, native packages and device checks, live provider and account verification, and owner release approval remain open.
+
+## Phase 11 batch 4 — repeatable SQLite recovery
+
+The commit titled `test(release): verify WAL backup and migration recovery` adds a recovery rehearsal to the server suite. It creates a disposable database at migration 009 and records synthetic changes in an uncheckpointed WAL. An online SQLite backup captures those changes. The test upgrades a copy through migration 015, then checks a reopen and a second restore. It verifies the migration ledger, integrity, foreign keys, linked task and document data, pending drafts, memory search, and finance amounts. The pre-upgrade backup stays byte-identical.
+
+Typecheck and all 88 server tests passed. The workspace's default database checksum was unchanged during the run.
