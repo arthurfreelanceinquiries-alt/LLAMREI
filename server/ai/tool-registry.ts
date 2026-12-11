@@ -102,6 +102,19 @@ const localTools: RegisteredTool[] = [
       required: ['action'],
     },
   },
+  {
+    name: 'open_web_url', mode: 'approval', label: 'open_web_url',
+    description: 'Menyiapkan Approval Card untuk membuka halaman web atau pencarian (YouTube, Google, atau URL HTTPS valid) di browser desktop pengguna.',
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        site: { type: 'string', enum: ['youtube', 'google', 'url'] },
+        query: { type: 'string', minLength: 1, maxLength: 300 },
+        url: { type: 'string', minLength: 8, maxLength: 1000 },
+      },
+    },
+  },
 ];
 
 export function getAgentToolRegistry(externalTools: AgentComposioTool[]): Map<string, RegisteredTool> {

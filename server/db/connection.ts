@@ -7,6 +7,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const MIGRATIONS_DIR = path.join(__dirname, 'migrations');
 
 let activeDb: DatabaseSync | null = null;
+let activeDbPath: string | null = null;
 
 export function todayWibIsoDate(now = new Date()): string {
   const fmt = new Intl.DateTimeFormat('en-CA', {
@@ -47,6 +48,7 @@ export function initDatabase(dbPath?: string): DatabaseSync {
     throw error;
   }
   activeDb = db;
+  activeDbPath = target;
   return db;
 }
 
@@ -80,10 +82,15 @@ export function getDb(): DatabaseSync {
   return activeDb;
 }
 
+export function getActiveDbPath(): string | null {
+  return activeDbPath;
+}
+
 export function closeDb(): void {
   if (activeDb) {
     activeDb.close();
     activeDb = null;
+    activeDbPath = null;
   }
 }
 
@@ -360,6 +367,8 @@ function seedInitialData(db: DatabaseSync): void {
   insSetting.run('ai_monthly_budget_usd', JSON.stringify(10.0));
   insSetting.run('paid_billing_verified', JSON.stringify(false));
   insSetting.run('allow_opencode_cli_fallback', JSON.stringify(false));
+  insSetting.run('antigravity_agent', JSON.stringify('llamrei'));
+  insSetting.run('allow_antigravity_cli_fallback', JSON.stringify(false));
   insSetting.run('composio_user_id', JSON.stringify('llamrei_local'));
   insSetting.run('composio_enabled_toolkits', JSON.stringify(['gmail', 'googlecalendar', 'googledocs', 'googlesheets', 'notion', 'github']));
   insSetting.run('deep_work_window', JSON.stringify({ startHour: 8, endHour: 22 }));

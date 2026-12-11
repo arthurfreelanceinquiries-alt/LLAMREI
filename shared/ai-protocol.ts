@@ -1,5 +1,5 @@
 export const AI_PROVIDER_IDS = [
-  'auto', 'opencode_zen', 'opencode_cli', 'openrouter', 'groq', 'ollama', 'gemini', 'local',
+  'auto', 'antigravity_cli', 'opencode_zen', 'opencode_cli', 'openrouter', 'groq', 'ollama', 'gemini', 'local',
 ] as const;
 
 export type AiProviderId = typeof AI_PROVIDER_IDS[number];
@@ -44,3 +44,107 @@ export type AgentProgress =
   | { type: 'delta'; text: string };
 
 export type AgentFrame<T> = AgentProgress | { type: 'complete'; result: T } | { type: 'error'; message: string };
+
+export const AGY_AGENT_IDS = ['llamrei', 'researcher', 'skripsi-specialist', 'independent-auditor'] as const;
+export type AgyAgentId = typeof AGY_AGENT_IDS[number];
+
+export type AgentRuntimeStatus = 'idle' | 'working' | 'waiting-approval';
+
+export interface AgentRosterEntry {
+  id: AgyAgentId;
+  name: string;
+  role: string;
+  status: AgentRuntimeStatus;
+  activeTask: string | null;
+  currentTool: string | null;
+  lastAuditAt: string | null;
+  updatedAt: string | null;
+  skills: string[];
+  domainBadges?: string[];
+}
+
+export interface AgentStatusEvent {
+  agent: AgyAgentId;
+  status: AgentRuntimeStatus;
+  activeTask: string | null;
+  currentTool: string | null;
+  updatedAt: string;
+}
+
+export interface OfficeCodeHealth {
+  ok: true;
+  online: boolean;
+  url: string;
+  port: number;
+  managedPid: number | null;
+  queuedCount: number;
+  droppedCount: number;
+  lastError: string | null;
+  lastSuccessAt: string | null;
+}
+
+export interface OfficeEventNotification {
+  sessionId: string;
+  agent: AgyAgentId | string;
+  toolName: string;
+  status: string;
+  activity: string;
+  detail: string;
+  timestamp: string;
+}
+
+export type DomainKey = 'personal' | 'skripsi' | 'lk-feb' | 'kuliah' | 'platform' | 'trading';
+
+export const DISPATCH_ENGINE_IDS = ['auto', 'antigravity_cli', 'opencode_cli'] as const;
+export type DispatchEngine = typeof DISPATCH_ENGINE_IDS[number];
+
+export interface AgentDispatchRunSummary {
+  agent: AgyAgentId;
+  status: 'ok' | 'error' | 'blocked';
+  text: string;
+  durationMs: number;
+  toolCount?: number;
+  iteration?: number;
+  auditVerdict?: 'PASS' | 'REVISE' | 'BLOCK' | null;
+  engine?: ModelProvider;
+}
+
+export interface AgentDispatchRequest {
+  goal: string;
+  agents?: AgyAgentId[];
+  domain?: DomainKey;
+  workspace?: string;
+  parallel?: boolean;
+  sessionId?: string;
+  requestId?: string;
+  requireAudit?: boolean;
+  engine?: DispatchEngine;
+  confirmTradingHold?: boolean;
+}
+
+export interface AgentDispatchResponse {
+  userMessage: {
+    id: string;
+    role: 'user' | 'assistant' | 'system' | 'tool';
+    content: string;
+    approval_card_json: string | null;
+    source_refs_json?: string | null;
+    model_used: string | null;
+    created_at: string;
+  };
+  assistantMessage: {
+    id: string;
+    role: 'user' | 'assistant' | 'system' | 'tool';
+    content: string;
+    approval_card_json: string | null;
+    source_refs_json?: string | null;
+    model_used: string | null;
+    created_at: string;
+  };
+  runs: AgentDispatchRunSummary[];
+  iterations: number;
+  circuitBreakerTripped: boolean;
+  memoryAvailableMb: number;
+  concurrencyUsed: number;
+  engineUsed?: DispatchEngine;
+}

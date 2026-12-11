@@ -1,3 +1,4 @@
+import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import type { AgentProgress, AgentSource, ProviderAttempt } from '../../shared/ai-protocol.ts';
 import { compactAttachment, compactToolResult, redactAiText, redactToolArguments } from '../ai/agent-context.ts';
@@ -6,6 +7,13 @@ import { getAgentToolRegistry, type RegisteredTool } from '../ai/tool-registry.t
 import { getDb, todayWibIsoDate, wibOffsetIso } from '../db/connection.ts';
 import { HttpBadRequestError } from '../lib/http.ts';
 import { sseBus } from '../lib/sse.ts';
+import {
+  enqueueMirrorEvent,
+  finishMirrorSession,
+  mapAuditToMirrorEvent,
+  mapToolEventToMirrorEvent,
+  startMirrorSession,
+} from './officecode-bridge.service.ts';
 import { memoryAwareHistory, type HistoryRow } from '../memory/agent.ts';
 import { retrieveAssistantMemory } from '../memory/search.ts';
 import { currentAssistantMemory } from '../memory/store.ts';
@@ -197,6 +205,34 @@ function createPendingApprovalAudit(params: {
      VALUES (?, ?, ?, ?, ?, 'pending_approval')`,
   ).run(auditId, params.sessionId, params.userCommand, params.toolName, JSON.stringify(params.args));
 
+  try {
+    const nowIso = new Date().toISOString();
+    enqueueMirrorEvent(
+      mapAuditToMirrorEvent(
+        {
+          id: auditId,
+          session_id: params.sessionId,
+          user_command: params.userCommand,
+          tool_name: params.toolName,
+          tool_args_json: JSON.stringify(params.args),
+          status: 'pending_approval',
+          executed_at: null,
+          created_at: nowIso,
+        },
+        'llamrei',
+      ),
+    );
+    sseBus.emit('agent:status', {
+      agent: 'llamrei',
+      status: 'waiting-approval',
+      activeTask: params.title,
+      currentTool: params.toolName,
+      updatedAt: nowIso,
+    });
+  } catch {
+    // Fail-open
+  }
+
   return {
     auditId,
     toolName: params.toolName,
@@ -282,6 +318,73 @@ function executeLocalRead(name: string, args: Record<string, unknown>): unknown 
   if (name === 'get_trading_journal_summary') {
     const j = getTradingJournalState();
     return { stats: j.stats, recentEntries: j.entries.slice(0, 5) };
+  }
+}
+
+/** Strictly builds and validates HTTPS browser URLs without shell interpolation. */
+export function resolveSafeWebLaunchUrl(args: Record<string, unknown>): { url: string; title: string } | null {
+  const site = typeof args.site === 'string' ? args.site.trim().toLowerCase() : '';
+  const query = typeof args.query === 'string' ? args.query.trim().slice(0, 300) : '';
+  const rawUrl = typeof args.url === 'string' ? args.url.trim().slice(0, 1000) : '';
+
+  if (rawUrl) {
+    try {
+      const parsed = new URL(rawUrl);
+      if (parsed.protocol !== 'https:' || !parsed.hostname || /[\s\r\n]/.test(parsed.href)) {
+        return null;
+      }
+      return { url: parsed.href, title: `Buka ${parsed.hostname}` };
+    } catch {
+      return null;
+    }
+  }
+
+  if (site === 'youtube') {
+    if (query) {
+      return {
+        url: `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}`,
+        title: `Cari di YouTube: ${query}`,
+      };
+    }
+    return { url: 'https://www.youtube.com/', title: 'Buka YouTube' };
+  }
+
+  if (site === 'google' || (!site && query)) {
+    if (!query) return null;
+    return {
+      url: `https://www.google.com/search?q=${encodeURIComponent(query)}`,
+      title: `Cari di Google: ${query}`,
+    };
+  }
+
+  return null;
+}
+
+function launchValidatedWebUrl(safeUrl: string): { ok: boolean; note: string } {
+  if (process.env.LLAMREI_DISABLE_BROWSER_OPEN === '1') {
+    return { ok: true, note: `Siap dibuka: ${safeUrl}` };
+  }
+  try {
+    execFileSync('which', ['xdg-open'], { stdio: 'ignore' });
+  } catch {
+    return { ok: false, note: 'Perintah xdg-open tidak tersedia di sistem Linux ini.' };
+  }
+  try {
+    const child = spawn('xdg-open', [safeUrl], {
+      detached: true,
+      stdio: 'ignore',
+      env: { ...process.env, DISPLAY: process.env.DISPLAY || ':0.0' },
+    });
+    child.on('error', (err) => {
+      console.warn('[llamrei-browser] failed to spawn xdg-open:', err.message);
+    });
+    child.unref();
+    return { ok: true, note: `Membuka browser desktop ke ${safeUrl}` };
+  } catch (err) {
+    return {
+      ok: false,
+      note: `Gagal membuka browser: ${err instanceof Error ? err.message : 'error'}`,
+    };
   }
 }
 
@@ -388,6 +491,32 @@ function runLocalDeterministicRouter(
     const result = buildApprovalCardForToolCall({
       toolName: 'control_paired_phone',
       args: { action },
+      sessionId,
+      userPrompt: prompt,
+    });
+    return { reply: result.replyFallback, approvalCard: result.card };
+  }
+
+  // 5b. Open YouTube / Google / HTTPS URL in desktop browser (Approval Card)
+  if (/\b(buka|open)\s+(youtube|browser|google|https:\/\/)/i.test(lower) || /\bcari\b.*\b(di\s+)?youtube\b/i.test(lower)) {
+    const urlMatch = prompt.match(/https:\/\/\S+/i);
+    if (urlMatch) {
+      const result = buildApprovalCardForToolCall({
+        toolName: 'open_web_url',
+        args: { site: 'url', url: urlMatch[0] },
+        sessionId,
+        userPrompt: prompt,
+      });
+      return { reply: result.replyFallback, approvalCard: result.card };
+    }
+    const isYoutube = /\byoutube\b/i.test(lower);
+    const ytQueryMatch = prompt.match(/(?:cari|search|putar|nonton|tentang)\s+(.+?)(?:\s+di\s+youtube)?$/i);
+    const strippedQuery = (ytQueryMatch?.[1] ?? '').replace(/^(di|ke)\s+youtube\s*/i, '').trim();
+    const result = buildApprovalCardForToolCall({
+      toolName: 'open_web_url',
+      args: isYoutube
+        ? { site: 'youtube', ...(strippedQuery ? { query: strippedQuery } : {}) }
+        : { site: 'google', ...(strippedQuery ? { query: strippedQuery } : {}) },
       sessionId,
       userPrompt: prompt,
     });
@@ -539,6 +668,25 @@ function buildApprovalCardForToolCall(params: {
     };
   }
 
+  if (toolName === 'open_web_url') {
+    const resolved = resolveSafeWebLaunchUrl(args);
+    if (!resolved) {
+      return { card: null, replyFallback: 'Hanya URL HTTPS valid atau kata kunci pencarian YouTube/Google yang diizinkan.' };
+    }
+    const card = createPendingApprovalAudit({
+      sessionId,
+      userCommand: userPrompt,
+      toolName,
+      title: resolved.title,
+      summary: `Buka di browser desktop: ${resolved.url}`,
+      args: { url: resolved.url, site: args.site, query: args.query },
+    });
+    return {
+      card,
+      replyFallback: `Siap membuka **${resolved.title}** (\`${resolved.url}\`) di browser desktop Anda. Klik **Approve & Jalankan** pada kartu di bawah untuk membukanya.`,
+    };
+  }
+
   const title = typeof args.title === 'string' ? args.title.trim() : '';
   if (!title || (toolName !== 'create_clickup_task' && toolName !== 'set_task_alarm_and_calendar')) {
     return { card: null, replyFallback: 'Rincian aksi perlu dilengkapi sebelum dimintakan persetujuan.' };
@@ -622,7 +770,72 @@ export async function handleLlamreiPrompt(input: {
   const route = useMemory && selected !== 'local' ? 'ollama' : selected;
   const mayUseCloud = () => !useMemory && getAiSettingsSnapshot().allowCloudChatContext;
   input.onProgress?.({ type: 'state', stage: 'routing' });
+  const activeAgent = selected === 'antigravity_cli' ? settings.antigravityAgent : 'llamrei';
+  const mirrorSessionId = `llamrei_${turnId}`;
+  let mirrorClosed = false;
+  let keepWaitingApprovalStatus = false;
+  const closeMirror = (outcome: 'done' | 'blocked', message?: string) => {
+    if (mirrorClosed) return;
+    mirrorClosed = true;
+    try {
+      finishMirrorSession({
+        sessionId: mirrorSessionId,
+        agent: activeAgent,
+        outcome,
+        ...(message ? { message } : {}),
+      });
+    } catch {
+      // Fail-open
+    }
+    if (!keepWaitingApprovalStatus) {
+      try {
+        sseBus.emit('agent:status', {
+          agent: activeAgent,
+          status: 'idle',
+          activeTask: null,
+          currentTool: null,
+          updatedAt: new Date().toISOString(),
+        });
+      } catch {
+        // Fail-open
+      }
+    }
+  };
 
+  try {
+    startMirrorSession({
+      sessionId: mirrorSessionId,
+      agent: activeAgent,
+      role: activeAgent,
+      prompt: input.prompt,
+    });
+    enqueueMirrorEvent({
+      kind: 'event',
+      sessionId: mirrorSessionId,
+      agent: activeAgent,
+      role: activeAgent,
+      prompt: input.prompt,
+      state: 'thinking',
+      activity: 'thinking',
+      detail: 'Planning response in meeting room',
+      toolName: 'planning',
+      toolStatus: 'running',
+      timestamp: new Date().toISOString(),
+    });
+    sseBus.emit('agent:status', {
+      agent: activeAgent,
+      status: 'working',
+      activeTask: input.prompt.slice(0, 120),
+      currentTool: null,
+      updatedAt: new Date().toISOString(),
+    });
+  } catch {
+    // Fail-open
+  }
+
+  let mirrorErrorMsg: string | undefined;
+  let mirrorFailed = false;
+  try {
   const recalled = useMemory ? await retrieveAssistantMemory(input.prompt, { signal, fetchImpl: input.aiOptions?.fetchImpl }) : [];
   const externalTools = route !== 'local' && mayUseCloud()
     ? await getActiveComposioToolsForAgent(input.aiOptions?.fetchImpl, signal, input.prompt)
@@ -681,6 +894,8 @@ export async function handleLlamreiPrompt(input: {
       ...input.aiOptions,
       providerOverride: route,
       modelOverride: route === selected ? input.aiOptions?.modelOverride : undefined,
+      sessionId: mirrorSessionId,
+      manageMirrorLifecycle: false,
       signal,
       containsPrivateContext: true,
       onStart(provider, model) {
@@ -724,9 +939,44 @@ export async function handleLlamreiPrompt(input: {
       }
 
       input.onProgress?.({ type: 'state', stage: 'tools', label: tool.label });
+      const readToolId = `read_${crypto.randomUUID().slice(0, 8)}`;
+      const readStartedAt = performance.now();
+      try {
+        enqueueMirrorEvent(
+          mapToolEventToMirrorEvent({
+            sessionId: mirrorSessionId,
+            agent: activeAgent,
+            toolId: readToolId,
+            toolName: tool.name,
+            args: call.args,
+            status: 'running',
+            detail: tool.label,
+            prompt: input.prompt,
+          }),
+        );
+      } catch {
+        // Fail-open
+      }
       const result = tool.target
         ? await executeBoundComposioRead(tool.name, call.args, tool.target, mayUseCloud, signal, input.aiOptions?.fetchImpl)
         : { ok: true, data: executeLocalRead(tool.name, call.args), summary: 'Read complete' };
+      try {
+        enqueueMirrorEvent(
+          mapToolEventToMirrorEvent({
+            sessionId: mirrorSessionId,
+            agent: activeAgent,
+            toolId: readToolId,
+            toolName: tool.name,
+            args: call.args,
+            status: result.ok ? 'ok' : 'error',
+            detail: result.ok ? tool.label : result.summary,
+            durationMs: Math.round(performance.now() - readStartedAt),
+            prompt: input.prompt,
+          }),
+        );
+      } catch {
+        // Fail-open
+      }
       signal.throwIfAborted();
       const source = result.ok ? addSource(tool.name, tool.label) : null;
       observations.push({
@@ -798,7 +1048,26 @@ export async function handleLlamreiPrompt(input: {
   const assistantMessage = findMessage.get(assistantId, sessionId) as unknown as ChatMessageRow;
   sseBus.emit('agent:message', assistantMessage);
 
+  if (assistantMessage.approval_card_json) {
+    try {
+      const cardObj = JSON.parse(assistantMessage.approval_card_json) as ApprovalCardData;
+      if (cardObj.status === 'pending_approval') {
+        keepWaitingApprovalStatus = true;
+      }
+    } catch {
+      // Fail-open
+    }
+  }
+  closeMirror('done');
+
   return { userMessage, assistantMessage, usedGemini, providerUsed, attempts };
+  } catch (err) {
+    mirrorFailed = true;
+    mirrorErrorMsg = err instanceof Error ? err.message : 'Prompt failed';
+    throw err;
+  } finally {
+    closeMirror(mirrorFailed ? 'blocked' : 'done', mirrorErrorMsg);
+  }
 }
 
 export async function approveAuditAction(
@@ -852,6 +1121,19 @@ export async function approveAuditAction(
     return finishAuditAction(
       auditId, result.ok ? 'approved_executed' : 'failed',
       { kind: 'none', outcome: result.status === 'accepted' ? 'unknown' : result.status }, result.message,
+    );
+  }
+  if (audit.tool_name === 'open_web_url') {
+    const safe = resolveSafeWebLaunchUrl(args);
+    if (!safe) {
+      return finishAuditAction(auditId, 'failed', { kind: 'none', outcome: 'denied' }, 'URL tidak valid atau bukan HTTPS.');
+    }
+    const launched = launchValidatedWebUrl(safe.url);
+    return finishAuditAction(
+      auditId,
+      launched.ok ? 'approved_executed' : 'failed',
+      { kind: 'none', outcome: launched.ok ? undefined : 'failed' },
+      launched.note,
     );
   }
 
@@ -965,6 +1247,24 @@ function finishAuditAction(
 
   const updated = db.prepare('SELECT * FROM agent_audit_logs WHERE id = ?').get(auditId) as unknown as AuditLogRow;
   sseBus.emit('agent:audit', updated);
+  try {
+    enqueueMirrorEvent(mapAuditToMirrorEvent(updated, 'llamrei'));
+    finishMirrorSession({
+      sessionId: updated.session_id || 'sess_main',
+      agent: 'llamrei',
+      outcome: status === 'approved_executed' ? 'done' : 'blocked',
+      message: executionNote,
+    });
+    sseBus.emit('agent:status', {
+      agent: 'llamrei',
+      status: 'idle',
+      activeTask: null,
+      currentTool: null,
+      updatedAt: new Date().toISOString(),
+    });
+  } catch {
+    // Fail-open
+  }
   return updated;
 }
 
@@ -1039,5 +1339,23 @@ export function undoAuditAction(auditId: string): AuditLogRow | null {
 
   const updated = db.prepare('SELECT * FROM agent_audit_logs WHERE id = ?').get(auditId) as unknown as AuditLogRow;
   sseBus.emit('agent:audit', updated);
+  try {
+    enqueueMirrorEvent(mapAuditToMirrorEvent(updated, 'llamrei'));
+    finishMirrorSession({
+      sessionId: updated.session_id || 'sess_main',
+      agent: 'llamrei',
+      outcome: 'done',
+      message: `Undone ${updated.tool_name}`,
+    });
+    sseBus.emit('agent:status', {
+      agent: 'llamrei',
+      status: 'idle',
+      activeTask: null,
+      currentTool: null,
+      updatedAt: new Date().toISOString(),
+    });
+  } catch {
+    // Fail-open
+  }
   return updated;
 }

@@ -1,9 +1,26 @@
-import type { AiProviderId } from '../../shared/ai-protocol';
-export type { AiProviderId } from '../../shared/ai-protocol';
+import type {
+  AgentRosterEntry,
+  AiProviderId,
+  OfficeCodeHealth,
+} from '../../shared/ai-protocol';
+export type {
+  AgentDispatchRequest,
+  AgentDispatchResponse,
+  AgentDispatchRunSummary,
+  AgentRosterEntry,
+  AgentRuntimeStatus,
+  AgentStatusEvent,
+  AgyAgentId,
+  AiProviderId,
+  DispatchEngine,
+  DomainKey,
+  OfficeCodeHealth,
+  OfficeEventNotification,
+} from '../../shared/ai-protocol';
 
 export type ThemeId = 'tactical' | 'hybrid' | 'obsidian' | 'bento' | 'light';
 
-export type NavTab = 'morning' | 'clickup' | 'calendar' | 'knowledge' | 'automation' | 'inbox' | 'phonehub' | 'scheduler' | 'watags' | 'journal' | 'goals' | 'integrations';
+export type NavTab = 'morning' | 'studio' | 'clickup' | 'calendar' | 'knowledge' | 'automation' | 'inbox' | 'phonehub' | 'scheduler' | 'watags' | 'journal' | 'goals' | 'integrations';
 
 export interface AiModelOption {
   id: string;
@@ -18,6 +35,7 @@ export interface AiModelOption {
 export interface AiProviderCatalogSummary {
   activeProvider: AiProviderId;
   assistantPersona: 'jarvis' | 'llamrei';
+  antigravityCliAvailable?: boolean;
   opencodeCliAvailable: boolean;
   providers: Array<{
     id: Exclude<AiProviderId, 'auto' | 'local'>;
@@ -536,6 +554,8 @@ export interface BootstrapPayload {
     estimatedSpentUsd: number;
   };
   aiProviders: AiProviderCatalogSummary;
+  agentRoster?: AgentRosterEntry[];
+  officeCodeHealth?: OfficeCodeHealth;
   composio: ComposioState;
   waTagMentions: WaTagMentionItem[];
   taskTemplates: TaskTemplateItem[];
