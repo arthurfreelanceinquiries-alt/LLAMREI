@@ -15,6 +15,7 @@ import {
   Plus,
   Send,
   Smartphone,
+  Sparkles,
   SquareArrowOutUpRight,
   Target,
   type LucideIcon,
@@ -121,6 +122,7 @@ export function LeftClickUpSidebar({
       title: 'Ruang kerja',
       items: [
         { id: 'morning', icon: LayoutDashboard, label: 'Ringkasan Pagi' },
+        { id: 'studio', icon: Sparkles, label: 'Antigravity Studio' },
         { id: 'clickup', icon: ClipboardList, label: 'Manajemen Tugas', count: openTaskCount, countLabel: 'tugas terbuka' },
         { id: 'calendar', icon: CalendarDays, label: 'Kalender & Alarm', count: armedAlarmCount, countLabel: 'alarm aktif' },
         { id: 'knowledge', icon: BookOpen, label: 'Knowledge Vault' },
@@ -187,6 +189,7 @@ export function LeftClickUpSidebar({
                     <li key={id}>
                       <button
                         type="button"
+                        data-tab={id}
                         aria-current={current ? 'page' : undefined}
                         onClick={() => navigate(id)}
                         className={`${row} border ${current ? `${selectedRow} border-[var(--border-accent)] font-semibold` : `${unselectedRow} border-transparent font-medium`}`}

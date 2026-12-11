@@ -148,6 +148,16 @@ import {
   type UpdateTaskPatch,
 } from './services/workspace.service.ts';
 import type { OutboundChannel } from './services/gateway.service.ts';
+import {
+  checkOfficeCodeHealth,
+  proxyOfficeCodeUiRequest,
+  retryOfficeCodeBridge,
+  startOfficeCodeProcess,
+  stopOfficeCodeProcess,
+} from './services/officecode-bridge.service.ts';
+import { getAgentRoster } from './services/agent-roster.service.ts';
+import { dispatchAgents } from './services/agent-dispatch.service.ts';
+import type { AgentDispatchRequest } from '../shared/ai-protocol.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIST_DIR = path.resolve(__dirname, '..', 'dist');
@@ -207,9 +217,10 @@ async function routeApi(req: IncomingMessage, res: ServerResponse, pathname: str
 
   // Bootstrap all modules in 1 fast roundtrip
   if (method === 'GET' && pathname === '/api/bootstrap') {
-    const [network, aiProviders] = await Promise.all([
+    const [network, aiProviders, officeCodeHealth] = await Promise.all([
       getNetworkMeshStatus(),
       getAiProvidersCatalog(false),
+      checkOfficeCodeHealth(),
     ]);
     sendJson(res, 200, {
       workspace: getWorkspaceSnapshot(),
@@ -227,6 +238,8 @@ async function routeApi(req: IncomingMessage, res: ServerResponse, pathname: str
       auditLogs: listAuditLogs(),
       aiBudget: getAiBudgetSummary(),
       aiProviders,
+      agentRoster: getAgentRoster(),
+      officeCodeHealth,
       composio: getComposioState(),
       waTagMentions: listWaTagMentions(),
       taskTemplates: listTaskTemplates(),
@@ -662,6 +675,31 @@ async function routeApi(req: IncomingMessage, res: ServerResponse, pathname: str
     });
     return true;
   }
+  if (method === 'GET' && pathname === '/api/agent/roster') {
+    sendJson(res, 200, { agents: getAgentRoster() });
+    return true;
+  }
+  if (method === 'POST' && pathname === '/api/agent/dispatch') {
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    res.once('close', abort);
+    try {
+      const body = await readJsonBody<AgentDispatchRequest>(req);
+      if (res.destroyed || res.writableEnded) return true;
+      const result = await dispatchAgents({ ...body, signal: controller.signal });
+      if (!controller.signal.aborted && !res.destroyed && !res.writableEnded) {
+        sendJson(res, 200, result);
+      }
+      return true;
+    } catch (err) {
+      if (controller.signal.aborted && err instanceof Error && err.name === 'AbortError') {
+        return true;
+      }
+      throw err;
+    } finally {
+      res.off('close', abort);
+    }
+  }
   if (method === 'POST' && (pathname === '/api/agent/prompt' || pathname === '/api/agent/prompt/stream')) {
     await respondToAgentPrompt(req, res, pathname.endsWith('/stream'));
     return true;
@@ -679,6 +717,35 @@ async function routeApi(req: IncomingMessage, res: ServerResponse, pathname: str
     const resAudit = undoAuditAction(auditId);
     if (!resAudit) sendError(res, 404, 'Undoable audit not found');
     else sendJson(res, 200, resAudit);
+    return true;
+  }
+
+  // OfficeCode Bridge & Same-Origin UI Proxy
+  if (method === 'GET' && pathname === '/api/officecode/health') {
+    sendJson(res, 200, await checkOfficeCodeHealth());
+    return true;
+  }
+  if (method === 'POST' && pathname === '/api/officecode/start') {
+    sendJson(res, 200, await startOfficeCodeProcess());
+    return true;
+  }
+  if (method === 'POST' && pathname === '/api/officecode/stop') {
+    sendJson(res, 200, await stopOfficeCodeProcess());
+    return true;
+  }
+  if (method === 'POST' && pathname === '/api/officecode/retry') {
+    sendJson(res, 200, await retryOfficeCodeBridge());
+    return true;
+  }
+  if (method === 'GET' && pathname === '/api/officecode/ui') {
+    const reqUrl = new URL(req.url ?? '/api/officecode/ui', 'http://127.0.0.1');
+    res.writeHead(302, { Location: `/api/officecode/ui/${reqUrl.search}` });
+    res.end();
+    return true;
+  }
+  if (pathname.startsWith('/api/officecode/ui/')) {
+    const subpath = pathname.slice('/api/officecode/ui'.length) || '/';
+    await proxyOfficeCodeUiRequest(req, res, subpath);
     return true;
   }
 
@@ -1045,7 +1112,7 @@ export function createLlamreiServer(): http.Server {
             sendError(res, 403, 'Browser session writes require the configured origin');
             return;
           }
-          if ((pathname === '/api/events' && req.method === 'GET') ||
+          if (((pathname === '/api/events' || pathname === '/api/officecode/ui/api/events') && req.method === 'GET') ||
               ((pathname === '/api/agent/prompt' || pathname === '/api/agent/prompt/stream') && req.method === 'POST')) {
             browserSessions.trackStream(session, res);
           }

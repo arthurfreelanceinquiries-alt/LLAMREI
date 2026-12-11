@@ -1,6 +1,15 @@
-import type { AgentFrame, AgentProgress, ModelProvider, ProviderAttempt } from '../../shared/ai-protocol';
+import type {
+  AgentDispatchRequest,
+  AgentDispatchResponse,
+  AgentFrame,
+  AgentProgress,
+  AgentRosterEntry,
+  ModelProvider,
+  OfficeCodeHealth,
+  ProviderAttempt,
+} from '../../shared/ai-protocol';
 import type { AiProviderId, ChatMessageItem } from '../types/llamrei';
-import { notifyApiSessionRequired } from './api-client';
+import { apiRequest, notifyApiSessionRequired } from './api-client';
 
 export interface AgentRequest {
   prompt: string;
@@ -64,4 +73,35 @@ export async function streamAgentReply(request: AgentRequest, { signal, onProgre
     reader.releaseLock();
   }
   throw new Error('Aliran balasan terputus sebelum selesai.');
+}
+
+export function fetchOfficeCodeHealth(): Promise<OfficeCodeHealth> {
+  return apiRequest<OfficeCodeHealth>('/api/officecode/health');
+}
+
+export function startOfficeCode(): Promise<OfficeCodeHealth> {
+  return apiRequest<OfficeCodeHealth>('/api/officecode/start', { method: 'POST', body: {} });
+}
+
+export function stopOfficeCode(): Promise<OfficeCodeHealth> {
+  return apiRequest<OfficeCodeHealth>('/api/officecode/stop', { method: 'POST', body: {} });
+}
+
+export function retryOfficeCode(): Promise<OfficeCodeHealth> {
+  return apiRequest<OfficeCodeHealth>('/api/officecode/retry', { method: 'POST', body: {} });
+}
+
+export function fetchAgentRoster(): Promise<{ agents: AgentRosterEntry[] }> {
+  return apiRequest<{ agents: AgentRosterEntry[] }>('/api/agent/roster');
+}
+
+export function dispatchStudioAgents(
+  request: AgentDispatchRequest,
+  signal?: AbortSignal,
+): Promise<AgentDispatchResponse> {
+  return apiRequest<AgentDispatchResponse>('/api/agent/dispatch', {
+    method: 'POST',
+    body: request,
+    signal,
+  });
 }

@@ -16,6 +16,7 @@ import { MorningBentoView } from './components/morning/MorningBentoView';
 import { PhoneHubView, type PhoneCommandFeedback } from './components/phonehub/PhoneHubView';
 import { TradingJournalView } from './components/trader/TradingJournalView';
 import { IntegrationsHubView } from './components/integrations/IntegrationsHubView';
+import { StudioView } from './components/studio/StudioView';
 import { FocusedChatModal } from './components/watags/FocusedChatModal';
 import { Control } from './components/ui/Control';
 import { DialogPanel } from './components/ui/DialogPanel';
@@ -23,12 +24,25 @@ import { WorkspaceSection } from './components/ui/WorkspaceSection';
 import { isActiveAlarm } from './lib/alarm-state';
 import { listTaskStatuses } from './lib/task-status';
 import { apiRequest } from './lib/api-client';
-import { streamAgentReply, type AgentRequest, type AgentRequestControls } from './lib/agent-client';
+import {
+  fetchAgentRoster,
+  fetchOfficeCodeHealth,
+  retryOfficeCode,
+  startOfficeCode,
+  stopOfficeCode,
+  streamAgentReply,
+  type AgentRequest,
+  type AgentRequestControls,
+} from './lib/agent-client';
 import { ThemeProvider } from './theme/ThemeContext';
 import type {
+  AgentRosterEntry,
+  AgentStatusEvent,
   AlarmReminderItem,
   BootstrapPayload,
   NavTab,
+  OfficeCodeHealth,
+  OfficeEventNotification,
   PhoneNotificationItem,
   TaskItem,
 } from './types/llamrei';
@@ -39,6 +53,11 @@ const AutomationCenter = lazy(() => import('./components/automation/AutomationCe
 
 function DashboardShell() {
   const [data, setData] = useState<BootstrapPayload | null>(null);
+  const [agentRoster, setAgentRoster] = useState<AgentRosterEntry[]>([]);
+  const [officeCodeHealth, setOfficeCodeHealth] = useState<OfficeCodeHealth | null>(null);
+  const [recentOfficeEvents, setRecentOfficeEvents] = useState<OfficeEventNotification[]>([]);
+  const [officeBusyAction, setOfficeBusyAction] = useState<'start' | 'stop' | 'retry' | 'health' | null>(null);
+  const [officeError, setOfficeError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<NavTab>('morning');
   const [calendarTarget, setCalendarTarget] = useState<(CalendarTarget & { request: number }) | null>(null);
   const [memoryTarget, setMemoryTarget] = useState<{ id: string; request: number }>();
@@ -89,6 +108,12 @@ function DashboardShell() {
     if (request < appliedBootstrap.current) return;
     appliedBootstrap.current = request;
     setData(payload);
+    if (Array.isArray(payload.agentRoster)) {
+      setAgentRoster(payload.agentRoster);
+    }
+    if (payload.officeCodeHealth) {
+      setOfficeCodeHealth(payload.officeCodeHealth);
+    }
     setBootstrapError(false);
     setRingingAlarm(payload.alarms.find((alarm) => alarm.enabled === 1 && alarm.status === 'ringing') ?? null);
   }, []);
@@ -188,6 +213,60 @@ function DashboardShell() {
       refresh();
     });
 
+    es.addEventListener('agent:status', (ev) => {
+      try {
+        const update = JSON.parse((ev as MessageEvent).data) as AgentStatusEvent;
+        setAgentRoster((prev) => {
+          if (!prev.length) return prev;
+          return prev.map((entry) =>
+            entry.id === update.agent
+              ? {
+                  ...entry,
+                  status: update.status,
+                  activeTask: update.activeTask,
+                  currentTool: update.currentTool,
+                  updatedAt: update.updatedAt,
+                }
+              : entry,
+          );
+        });
+      } catch {
+        // ignore malformed agent:status payload
+      }
+    });
+
+    es.addEventListener('office:status', (ev) => {
+      try {
+        const patch = JSON.parse((ev as MessageEvent).data) as Partial<OfficeCodeHealth>;
+        setOfficeCodeHealth((prev) =>
+          prev
+            ? { ...prev, ...patch, ok: true }
+            : {
+                ok: true,
+                online: Boolean(patch.online),
+                url: patch.url ?? 'http://127.0.0.1:8787',
+                port: patch.port ?? 8787,
+                managedPid: patch.managedPid ?? null,
+                queuedCount: patch.queuedCount ?? 0,
+                droppedCount: patch.droppedCount ?? 0,
+                lastError: patch.lastError ?? null,
+                lastSuccessAt: patch.lastSuccessAt ?? null,
+              },
+        );
+      } catch {
+        // ignore malformed office:status payload
+      }
+    });
+
+    es.addEventListener('office:event', (ev) => {
+      try {
+        const officeEv = JSON.parse((ev as MessageEvent).data) as OfficeEventNotification;
+        setRecentOfficeEvents((prev) => [officeEv, ...prev].slice(0, 8));
+      } catch {
+        // ignore malformed office:event payload
+      }
+    });
+
     [
       'alarm:update',
       'workspace:update',
@@ -221,6 +300,20 @@ function DashboardShell() {
 
     return () => es.close();
   }, [loadBootstrap]);
+
+  useEffect(() => {
+    if (activeTab !== 'studio') return;
+    if (agentRoster.length === 0) {
+      void fetchAgentRoster()
+        .then((res) => setAgentRoster(res.agents))
+        .catch(() => undefined);
+    }
+    if (!officeCodeHealth) {
+      void fetchOfficeCodeHealth()
+        .then((health) => setOfficeCodeHealth(health))
+        .catch(() => undefined);
+    }
+  }, [activeTab, agentRoster.length, officeCodeHealth]);
 
   if (!data) {
     return (
@@ -284,6 +377,22 @@ function DashboardShell() {
     });
     void refreshAfterMutation();
     return result;
+  };
+
+  const runOfficeAction = async (
+    action: 'start' | 'stop' | 'retry' | 'health',
+    fn: () => Promise<OfficeCodeHealth>,
+  ) => {
+    setOfficeBusyAction(action);
+    setOfficeError(null);
+    try {
+      const nextHealth = await fn();
+      setOfficeCodeHealth(nextHealth);
+    } catch (err) {
+      setOfficeError(err instanceof Error ? err.message : 'Gagal menghubungi endpoint OfficeCode.');
+    } finally {
+      setOfficeBusyAction(null);
+    }
   };
 
   const prepareCopilotDraft = (prompt: string, context?: Record<string, unknown>) => {
@@ -418,6 +527,24 @@ function DashboardShell() {
 
         {/* CENTER STAGE */}
         <main id="workspace-main" tabIndex={-1} className="workspace-main themed-scroll">
+          {(isCompact || !desktopSidebar) && (
+            <nav aria-label="Akses cepat workspace" className="mb-3 flex flex-wrap items-center gap-2">
+              <Control
+                data-tab="morning"
+                className={`${activeTab === 'morning' ? 'ds-control--primary' : 'ds-control--outline'} !h-9`}
+                onClick={() => navigateTab('morning')}
+              >
+                Ringkasan Pagi
+              </Control>
+              <Control
+                data-tab="studio"
+                className={`${activeTab === 'studio' ? 'ds-control--primary' : 'ds-control--outline'} !h-9`}
+                onClick={() => navigateTab('studio')}
+              >
+                Antigravity Studio
+              </Control>
+            </nav>
+          )}
           {activeTab === 'morning' && (
             <MorningBentoView
               kpis={data.kpis}
@@ -835,6 +962,46 @@ function DashboardShell() {
                 if (apply) await refreshAfterMutation();
                 return res;
               }}
+            />
+          )}
+
+          {activeTab === 'studio' && (
+            <StudioView
+              messages={data.chatMessages}
+              auditLogs={data.auditLogs}
+              aiProviders={data.aiProviders}
+              agentRoster={agentRoster}
+              officeCodeHealth={officeCodeHealth}
+              recentOfficeEvents={recentOfficeEvents}
+              officeBusyAction={officeBusyAction}
+              officeError={officeError}
+              onSendPrompt={sendPromptToLlamrei}
+              onDispatchCompleted={(res) => {
+                setData((current) => {
+                  if (!current) return current;
+                  const received = [res.userMessage, res.assistantMessage].filter(
+                    (msg) => msg && !current.chatMessages.some(({ id }) => id === msg.id),
+                  );
+                  return received.length ? { ...current, chatMessages: [...current.chatMessages, ...received] } : current;
+                });
+                void fetchAgentRoster()
+                  .then((r) => setAgentRoster(r.agents))
+                  .catch(() => undefined);
+                void refreshAfterMutation();
+              }}
+              onApproveAudit={async (auditId) => {
+                await apiRequest(`/api/agent/audit/${auditId}/approve`, { method: 'POST', body: {} });
+                await loadBootstrap();
+              }}
+              onUndoAudit={async (auditId) => {
+                await apiRequest(`/api/agent/audit/${auditId}/undo`, { method: 'POST', body: {} });
+                await loadBootstrap();
+              }}
+              onOpenMemory={openMemory}
+              onCheckOfficeHealth={() => runOfficeAction('health', fetchOfficeCodeHealth)}
+              onStartOfficeCode={() => runOfficeAction('start', startOfficeCode)}
+              onStopOfficeCode={() => runOfficeAction('stop', stopOfficeCode)}
+              onRetryOfficeCode={() => runOfficeAction('retry', retryOfficeCode)}
             />
           )}
 
