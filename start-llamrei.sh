@@ -6,7 +6,7 @@ set -e
 # Opens as standalone native desktop app window via Brave or default browser
 # ==============================================================================
 
-APP_DIR="/home/arthurreezan/Desktop/AI/Proyek/LLAMREI"
+APP_DIR="/home/arthurreezan/Documents/Proyek-AI/LLAMREI"
 LOG_FILE="$HOME/.llamrei-server.log"
 PORT_FRONTEND="5173"
 PORT_BACKEND="4321"

@@ -1,7 +1,20 @@
 # AGENTS.md — LLAMREI Project Ascension
 
+<!-- >>> ARTHURHQ-MEMORY-POINTER (dikelola otomatis, jangan hapus penanda) >>> -->
+## Memori & Identitas Global
+
+Sebelum menjawab pertanyaan tentang Arthur, proyeknya, preferensinya, atau orang yang ia kenal:
+baca `~/Documents/ArthurHQ/AGENTS.md`, lalu `~/Documents/ArthurHQ/index.md`.
+Kontrak ini berlaku di samping kontrak proyek di bawah — bukan menggantikannya.
+Tulis pengetahuan baru HANYA ke `~/Documents/ArthurHQ/inbox/`.
+<!-- <<< ARTHURHQ-MEMORY-POINTER <<< -->
+
 ## Mission
 Evolve LLAMREI into a premium, local-first personal JARVIS and human-governed agentic operating system. Read docs/LLAMREI_4_MASTER_UPGRADE_PLAN.md and docs/LLAMREI_DESIGN_SYSTEM.md before implementation. Existing code and data are the source of truth; the plan is a target, not a claim of implemented functionality.
+
+## Cross-Harness Session Bootstrap
+
+Before editing or when Arthur says **"lanjut"** / **"continue"**, read `.agent/CURRENT_TASK.md`, `docs/agent/PROJECT_STATE.md`, `docs/agent/DECISIONS.md`, `docs/agent/OPEN_TASKS.md`, `docs/agent/SOURCES.md`, and inspect `git status --short`. Keep `/home/arthurreezan/Documents/Proyek-AI/OfficeCode` upstream-clean and preserve all pre-existing dirty working tree changes unless explicitly told otherwise.
 
 ## Development workflow
 - Work from develop/llamrei-4 on scoped feature branches; do not push or merge to main without owner authorization.
