@@ -41,6 +41,7 @@ const sections = [
 ] as const;
 
 const modelFields = [
+  { provider: 'antigravity_cli', key: 'antigravity_agent', label: 'Agent Antigravity (agy)' },
   { provider: 'opencode_zen', key: 'opencode_model', label: 'Model OpenCode' },
   { provider: 'openrouter', key: 'openrouter_model', label: 'Model OpenRouter' },
   { provider: 'ollama', key: 'ollama_model', label: 'Model Ollama' },
@@ -55,6 +56,7 @@ function initialPreferences(settings: Props['settings'], theme: ThemeId) {
     theme,
     assistant_persona: settings.assistant_persona === 'llamrei' ? 'llamrei' : 'jarvis',
     ai_provider: Object.hasOwn(aiProviderLabels, provider) ? provider as AiProviderId : 'auto',
+    antigravity_agent: String(read('antigravity_agent', 'llamrei')),
     opencode_model: String(read('opencode_model', 'big-pickle')),
     openrouter_model: String(read('openrouter_model', 'meta-llama/llama-3.3-70b-instruct:free')),
     groq_model: String(read('groq_model', 'llama-3.3-70b-versatile')),
@@ -62,7 +64,9 @@ function initialPreferences(settings: Props['settings'], theme: ThemeId) {
     ollama_base_url: String(read('ollama_base_url', 'http://127.0.0.1:11434/v1')),
     ai_model: String(read('ai_model', 'gemini-2.5-flash')),
     ai_monthly_budget_usd: String(settings.ai_monthly_budget_usd ?? 10),
+    allow_antigravity_cli_fallback: settings.allow_antigravity_cli_fallback === true,
     allow_opencode_cli_fallback: settings.allow_opencode_cli_fallback === true,
+    ai_auto_execute_local_actions: settings.ai_auto_execute_local_actions === true,
     paid_billing_verified: settings.paid_billing_verified === true,
     ai_allow_cloud_chat_context: settings.ai_allow_cloud_chat_context === true,
     notion_database_id: String(read('notion_database_id', '')),
@@ -191,12 +195,28 @@ export function SettingsModal({
                   </select>
                 </label>
                 <label className="ds-label">Penyedia utama
-                  <select className="ds-field" value={draft.ai_provider} onChange={(event) => update('ai_provider', event.target.value as AiProviderId)}>
+                  <select className="ds-field" value={draft.ai_provider} onChange={(event) => {
+                    const nextProvider = event.target.value as AiProviderId;
+                    setDraft((current) => ({
+                      ...current,
+                      ai_provider: nextProvider,
+                      allow_opencode_cli_fallback:
+                        nextProvider === 'opencode_cli' ? true : current.allow_opencode_cli_fallback,
+                    }));
+                    setNotice('');
+                    setValidation('');
+                  }}>
                     {Object.entries(aiProviderLabels).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
                   </select>
                 </label>
                 {modelFields.map(({ provider, key, label }) => {
-                  const models = aiProviders?.providers.find(({ id }) => id === provider)?.models ?? [];
+                  const primaryModels = aiProviders?.providers.find(({ id }) => id === provider)?.models ?? [];
+                  const models =
+                    primaryModels.length > 0
+                      ? primaryModels
+                      : key === 'opencode_model'
+                        ? aiProviders?.providers.find(({ id }) => id === 'opencode_cli')?.models ?? []
+                        : [];
                   return (
                     <label key={key} className="ds-label">{label}
                       <input className="ds-field" list={`settings-${key}`} value={draft[key]} onChange={(event) => update(key, event.target.value)} />
@@ -209,7 +229,21 @@ export function SettingsModal({
                 <label className="ds-label">Alamat Ollama<input className="ds-field" type="url" value={draft.ollama_base_url} onChange={(event) => update('ollama_base_url', event.target.value)} /><span className="text-xs text-[var(--text-secondary)]">Gunakan alamat loopback dan model yang terpasang secara lokal.</span></label>
                 <label className="ds-label">Anggaran AI bulanan (USD)<input className="ds-field" type="number" min="0" step="0.01" value={draft.ai_monthly_budget_usd} onChange={(event) => update('ai_monthly_budget_usd', event.target.value)} /></label>
               </div>
+              <label className="flex min-h-11 items-center gap-2 text-sm"><input type="checkbox" checked={draft.allow_antigravity_cli_fallback} onChange={(event) => update('allow_antigravity_cli_fallback', event.target.checked)} /> Izinkan Antigravity CLI (agy) sebagai cadangan utama di mode Otomatis</label>
               <label className="flex min-h-11 items-center gap-2 text-sm"><input type="checkbox" checked={draft.allow_opencode_cli_fallback} onChange={(event) => update('allow_opencode_cli_fallback', event.target.checked)} /> Izinkan cadangan OpenCode CLI setelah harga terverifikasi</label>
+              <div className="themed-card space-y-1.5 p-3">
+                <label className="flex min-h-11 items-center gap-2 text-sm font-medium">
+                  <input
+                    type="checkbox"
+                    checked={draft.ai_auto_execute_local_actions}
+                    onChange={(event) => update('ai_auto_execute_local_actions', event.target.checked)}
+                  />
+                  Jalankan aksi lokal aman otomatis tanpa Approval Card
+                </label>
+                <p className="text-xs text-[var(--text-secondary)]">
+                  Mengizinkan Llamrei langsung membuka URL HTTPS valid / YouTube / Google, membuat tugas ClickUp lokal, memasang alarm, dan auto-schedule tanpa menunggu klik Setujui (tetap tercatat di log &amp; mendukung Undo). Kirim WhatsApp/Telegram, tool tulis Composio, kontrol HP NectarLink, dan aksi dari dokumen/web eksternal tetap selalu meminta Approval Card.
+                </p>
+              </div>
             </>
           )}
 

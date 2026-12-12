@@ -1,3 +1,4 @@
+import type { MediaCapability } from '../../shared/media.ts';
 import type { AgentComposioTool, ComposioTarget } from '../services/composio.service.ts';
 import type { UnifiedToolDef } from './provider-types.ts';
 
@@ -5,6 +6,7 @@ export interface RegisteredTool extends UnifiedToolDef {
   mode: 'read' | 'approval';
   label: string;
   target?: ComposioTarget;
+  requiresPermission?: MediaCapability;
 }
 
 const localTools: RegisteredTool[] = [
@@ -28,8 +30,16 @@ const localTools: RegisteredTool[] = [
   },
   {
     name: 'list_calendar_and_alarms', mode: 'read', label: 'Kalender dan alarm',
-    description: 'Membaca agenda kalender dan daftar alarm/reminder aktif.',
-    parameters: { type: 'object', properties: {}, additionalProperties: false },
+    description: 'Membaca agenda kalender dan daftar alarm/pengingat (mendukung kata kunci search & includeDisabled agar daftar penuh tidak terpotong).',
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        search: { type: 'string', maxLength: 200, description: 'Kata kunci judul/catatan agenda atau alarm' },
+        includeDisabled: { type: 'boolean', description: 'Sertakan alarm yang nonaktif/dismissed (otomatis true bila search diisi)' },
+        limit: { type: 'integer', minimum: 1, maximum: 20, description: 'Batas jumlah item per daftar (default 10)' },
+      },
+    },
   },
   {
     name: 'list_wa_mentions_and_proposals', mode: 'read', label: 'Mention WhatsApp',
@@ -40,6 +50,19 @@ const localTools: RegisteredTool[] = [
     name: 'get_trading_journal_summary', mode: 'read', label: 'Jurnal trading',
     description: 'Membaca statistik jurnal trading (win rate, total R-multiple, net PnL, pola emosi calm vs tilt).',
     parameters: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    name: 'inspect_sandboxed_webpage', mode: 'read', label: 'Pratinjau web terisolasi',
+    requiresPermission: 'computer_use',
+    description: 'Membaca judul dan cuplikan teks aman dari URL HTTPS publik yang tervalidasi (hanya aktif jika izin computer_use diaktifkan).',
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        url: { type: 'string', minLength: 8, maxLength: 1000 },
+      },
+      required: ['url'],
+    },
   },
   {
     name: 'schedule_outbound_chat', mode: 'approval', label: 'schedule_outbound_chat',
@@ -88,6 +111,20 @@ const localTools: RegisteredTool[] = [
     },
   },
   {
+    name: 'delete_calendar_and_alarms', mode: 'approval', label: 'delete_calendar_and_alarms',
+    description: 'Menghapus agenda kalender dan/atau alarm atau pengingat terkait secara atomik dengan dukungan Undo.',
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        eventIds: { type: 'array', maxItems: 200, items: { type: 'string', minLength: 1, maxLength: 120 } },
+        alarmIds: { type: 'array', maxItems: 200, items: { type: 'string', minLength: 1, maxLength: 120 } },
+        titleQuery: { type: 'string', minLength: 1, maxLength: 200 },
+        includeRelatedAlarms: { type: 'boolean' },
+      },
+    },
+  },
+  {
     name: 'auto_schedule_clickup_day', mode: 'approval', label: 'auto_schedule_clickup_day',
     description: 'Menyusun blok jadwal tugas ClickUp hari ini gaya Motion, menghindari rapat & rilis CPI/FOMC.',
     parameters: { type: 'object', properties: {}, additionalProperties: false },
@@ -100,6 +137,19 @@ const localTools: RegisteredTool[] = [
       additionalProperties: false,
       properties: { action: { type: 'string', enum: ['dnd_on', 'dnd_off', 'find_phone'] } },
       required: ['action'],
+    },
+  },
+  {
+    name: 'open_web_url', mode: 'approval', label: 'open_web_url',
+    description: 'Membuka halaman web atau pencarian (YouTube, Google, atau URL HTTPS publik tervalidasi) di browser desktop pengguna.',
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        site: { type: 'string', enum: ['youtube', 'google', 'url'] },
+        query: { type: 'string', minLength: 1, maxLength: 300 },
+        url: { type: 'string', minLength: 8, maxLength: 1000 },
+      },
     },
   },
 ];

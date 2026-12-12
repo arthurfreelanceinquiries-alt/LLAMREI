@@ -1,214 +1,448 @@
-import { BarChart3, Plus, Trash2 } from 'lucide-react';
-import { useRef, useState, type FormEvent } from 'react';
-import type { TradingBreakdown } from '../../../shared/trading-performance';
-import { apiErrorMessage } from '../../lib/api-client';
-import { formatWibStamp } from '../../lib/calendar-time';
-import type { TradingJournalEntryItem, TradingJournalState } from '../../types/llamrei';
+import { Calculator, Download, FileSpreadsheet, ShieldAlert, Table2, Trash2, TrendingUp } from 'lucide-react';
+import { useState, type FormEvent } from 'react';
+import { calculatePositionRisk } from '../../../shared/trading-calc';
+import { apiRequest } from '../../lib/api-client';
 import { Control } from '../ui/Control';
-import { DialogPanel } from '../ui/DialogPanel';
-
-interface NewJournalEntry {
-  requestId: string;
-  symbol: string;
-  direction: TradingJournalEntryItem['direction'];
-  session: TradingJournalEntryItem['session'];
-  outcome: TradingJournalEntryItem['outcome'];
-  emotion: TradingJournalEntryItem['emotion'];
-  entryPrice: number;
-  exitPrice?: number;
-  stopLoss?: number;
-  takeProfit?: number;
-  rMultiple?: number;
-  pnlUsd?: number;
-  setupReason: string;
-  evaluationNote: string;
-}
+import type { DailyCheckInItem, TradingJournalEntryItem, TradingJournalState } from '../../types/llamrei';
 
 interface Props {
   journal: TradingJournalState;
-  onCreateEntry: (entry: NewJournalEntry) => Promise<void>;
+  todayCheckIn?: DailyCheckInItem | null;
+  onCreateEntry: (input: {
+    symbol: string;
+    direction: TradingJournalEntryItem['direction'];
+    session: TradingJournalEntryItem['session'];
+    entryPrice: number;
+    exitPrice?: number | null;
+    stopLoss?: number | null;
+    takeProfit?: number | null;
+    rMultiple: number;
+    pnlUsd: number;
+    outcome: TradingJournalEntryItem['outcome'];
+    emotion: TradingJournalEntryItem['emotion'];
+    setupReason: string;
+    evaluationNote: string;
+    riskUsd?: number | null;
+    setupName?: string;
+    screenshotNote?: string;
+    checklistPassed?: boolean;
+  }) => Promise<void>;
   onDeleteEntry: (id: string) => Promise<void>;
+  onRefreshJournal?: () => Promise<void>;
   onAskLlamreiPattern: (summary: string) => void;
 }
 
-const sessions = { sydney: 'Sydney', tokyo: 'Tokyo', london: 'London', new_york: 'New York' };
-const outcomes = { open: 'Terbuka', win: 'Menang', loss: 'Rugi', breakeven: 'Impas' };
-const emotions = { calm: 'Calm', focused: 'Focused', fomo: 'FOMO', revenge: 'Revenge', hesitant: 'Hesitant', tilted: 'Tilted' };
-const dollars = new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'USD', currencyDisplay: 'code' });
-const ratio = new Intl.NumberFormat('id-ID', { maximumFractionDigits: 2 });
-const cash = (value: number | null) => value == null ? '—' : dollars.format(value);
+export function TradingJournalView({
+  journal,
+  todayCheckIn,
+  onCreateEntry,
+  onDeleteEntry,
+  onRefreshJournal,
+  onAskLlamreiPattern,
+}: Props) {
+  const [symbol, setSymbol] = useState('XAUUSD');
+  const [direction, setDirection] = useState<TradingJournalEntryItem['direction']>('buy');
+  const [session, setSession] = useState<TradingJournalEntryItem['session']>('london');
+  const [entryPrice, setEntryPrice] = useState('2640');
+  const [exitPrice, setExitPrice] = useState('2652');
+  const [rMultiple, setRMultiple] = useState('1.5');
+  const [pnlUsd, setPnlUsd] = useState('150');
+  const [outcome, setOutcome] = useState<TradingJournalEntryItem['outcome']>('win');
+  const [emotion, setEmotion] = useState<TradingJournalEntryItem['emotion']>('focused');
+  const [setupName, setSetupName] = useState('');
+  const [setupReason, setSetupReason] = useState('');
+  const [evaluationNote, setEvaluationNote] = useState('');
+  const [screenshotNote, setScreenshotNote] = useState('');
+  const [checklistPassed, setChecklistPassed] = useState(false);
 
-function Breakdown({ title, rows, session }: { title: string; rows: TradingBreakdown[]; session?: boolean }) {
-  if (!rows.length) return null;
-  return <section className="themed-card min-w-0 p-3 sm:p-4">
-    <h2 className="font-semibold">{title}</h2>
-    <table aria-label={title} className="mt-2 w-full table-fixed text-sm">
-      <thead className="border-b border-[var(--border-subtle)] text-xs text-[var(--text-secondary)]">
-        <tr><th className="text-left">{session ? 'Sesi' : 'Setup'}</th><th className="w-12 py-2 text-right">Trade</th><th className="w-[36%] text-right">PnL</th></tr>
-      </thead>
-      <tbody className="divide-y divide-[var(--border-subtle)]">
-        {rows.map((row) => (
-          <tr key={row.label}>
-            <th scope="row" className="py-2 pr-2 text-left font-medium [overflow-wrap:anywhere]">{session ? sessions[row.label as keyof typeof sessions] : row.label}</th>
-            <td className="text-right tabular-nums">{row.trades}</td>
-            <td className="pl-1 text-right tabular-nums [overflow-wrap:anywhere]">{cash(row.pnlUsd)}</td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
-  </section>;
-}
+  // Position risk calculator state
+  const [calcBalance, setCalcBalance] = useState('1000');
+  const [calcRiskPct, setCalcRiskPct] = useState('1');
+  const [calcEntry, setCalcEntry] = useState('2640');
+  const [calcStop, setCalcStop] = useState('2635');
+  const [calcContract, setCalcContract] = useState('100');
 
-function EntryCard({ entry, onDelete }: { entry: TradingJournalEntryItem; onDelete: () => void }) {
-  const stamp = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(entry.created_at) ? entry.created_at.replace(' ', 'T') + 'Z' : entry.created_at;
-  return <article aria-label={entry.symbol + ' · ' + outcomes[entry.outcome]} className="themed-card flex flex-col gap-2 p-3 [overflow-wrap:anywhere]">
-    <div className="flex flex-wrap items-start justify-between gap-2">
-      <div>
-        <h3 className="font-semibold">{entry.symbol}</h3>
-        <p className="text-xs text-[var(--text-secondary)]">{entry.direction === 'buy' ? 'Buy' : 'Sell'} · {sessions[entry.session]} · {outcomes[entry.outcome]}</p>
-      </div>
-      <div className="flex items-center gap-2">
-        <div className="text-right">
-          <p className="text-sm font-medium tabular-nums">{entry.pnlAvailable ? cash(entry.pnl_usd) : 'PnL belum dicatat'}</p>
-          <p className="text-xs text-[var(--text-secondary)]">{ratio.format(entry.r_multiple)} R · {emotions[entry.emotion]}</p>
-        </div>
-        <Control aria-label={`Hapus entri ${entry.symbol}`} onClick={onDelete}><Trash2 aria-hidden="true" /></Control>
-      </div>
-    </div>
-    <time dateTime={stamp} className="text-xs text-[var(--text-secondary)]">{formatWibStamp(stamp)}</time>
-    {entry.setup_reason && <p className="text-sm">{entry.setup_reason}</p>}
-    {entry.evaluation_note && <p className="whitespace-pre-wrap text-sm text-[var(--text-secondary)]">{entry.evaluation_note}</p>}
-  </article>;
-}
+  // Equity chart table view toggle & CSV import
+  const [showEquityTable, setShowEquityTable] = useState(false);
+  const [csvOpen, setCsvOpen] = useState(false);
+  const [csvText, setCsvText] = useState('');
+  const [csvNotice, setCsvNotice] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-export function TradingJournalView({ journal, onCreateEntry, onDeleteEntry, onAskLlamreiPattern }: Props) {
-  const [adding, setAdding] = useState(false);
-  const [removal, setRemoval] = useState<TradingJournalEntryItem>();
-  const [deleting, setDeleting] = useState(false);
-  const [deleteError, setDeleteError] = useState('');
-  const { stats, entries, performance } = journal;
-  const records = entries.filter(({ source }) => source === 'record');
-  const examples = entries.filter(({ source }) => source === 'example');
-  const chooseRemoval = (entry: TradingJournalEntryItem) => { setDeleteError(''); setRemoval(entry); };
-  const metrics = [
-    { label: 'PnL terealisasi', value: cash(performance.realizedPnlUsd) },
-    { label: 'Expectancy per trade', value: cash(performance.expectancyUsd) },
-    { label: 'Profit factor', value: performance.profitFactor == null ? '—' : ratio.format(performance.profitFactor) },
-    { label: 'Drawdown maksimum', value: cash(performance.maxDrawdownUsd) },
-  ];
+  const riskResult = calculatePositionRisk({
+    accountBalance: Number(calcBalance),
+    riskPercent: Number(calcRiskPct),
+    entryPrice: Number(calcEntry),
+    stopLossPrice: Number(calcStop),
+    contractSize: Number(calcContract),
+  });
 
-  async function deleteSelected() {
-    if (!removal || deleting) return;
-    setDeleting(true);
-    setDeleteError('');
-    try { await onDeleteEntry(removal.id); setRemoval(undefined); }
-    catch (error) { setDeleteError(apiErrorMessage(error, 'Entri belum dapat dihapus.')); }
-    finally { setDeleting(false); }
-  }
-
-  return <div className="mx-auto min-w-0 max-w-[90rem] space-y-4">
-    <header className="flex flex-wrap items-end justify-between gap-3">
-      <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">Jurnal Trading</h1>
-      <Control className="ds-control--primary" onClick={() => setAdding(true)}><Plus aria-hidden="true" /> Tambah entri</Control>
-    </header>
-    <section aria-label="Performa terealisasi" className="themed-card space-y-3 p-3 sm:p-4">
-      <div>
-        <h2 className="font-semibold">Performa terealisasi</h2>
-        <p className="text-sm text-[var(--text-secondary)]">{performance.realizedTrades} trade tertutup dengan PnL · Drawdown dihitung menurut urutan pencatatan.</p>
-        {!!performance.incompleteTrades && <p className="mt-1 text-sm text-[var(--warning)]">{performance.incompleteTrades} trade tertutup perlu dilengkapi nilai PnL.</p>}
-      </div>
-      <dl className="grid grid-cols-2 gap-2 lg:grid-cols-4">{metrics.map(({ label, value }) => <div key={label} className="min-w-0 rounded-lg bg-[var(--bg-elevated)] p-2.5">
-        <dt className="text-xs leading-snug text-[var(--text-secondary)]">{label}</dt>
-        <dd className="mt-1 text-base font-semibold tabular-nums [overflow-wrap:anywhere] sm:text-lg">{value}</dd>
-      </div>)}</dl>
-      {performance.realizedTrades > 0 && performance.profitFactor == null && <p className="text-xs text-[var(--text-secondary)]">Profit factor membutuhkan setidaknya satu PnL negatif.</p>}
-      {stats.closedTrades > 0 && <p className="text-sm text-[var(--text-secondary)]">Win rate {stats.winRatePercent}% dari {stats.closedTrades} trade tertutup · Total R tercatat {ratio.format(stats.totalR)} R</p>}
-    </section>
-    <div className="grid items-start gap-3 lg:grid-cols-2">
-      <Breakdown title="Performa per sesi" rows={performance.bySession} session />
-      <Breakdown title="Performa per setup" rows={performance.bySetup} />
-    </div>
-    <section className="themed-card flex flex-wrap items-center justify-between gap-2 p-3 sm:p-4" aria-label="Pola jurnal">
-      <div className="min-w-0 grow basis-60">
-        <h2 className="font-semibold">Pola jurnal</h2>
-        <p className="mt-1 text-sm text-[var(--text-secondary)]">{stats.patternSummary}</p>
-      </div>
-      <Control className="ds-control--outline" disabled={!stats.closedTrades} onClick={() => onAskLlamreiPattern(
-        `Tinjau ${stats.closedTrades} trade tertutup di jurnal saya. PnL terealisasi ${cash(performance.realizedPnlUsd)} dari ${performance.realizedTrades} trade dengan PnL tercatat. Jelaskan pola dari data tersebut dan sebutkan jumlah sampelnya.`,
-      )}><BarChart3 aria-hidden="true" /> Tinjau dengan JARVIS</Control>
-    </section>
-    <section aria-label="Entri jurnal" className="space-y-2">
-      <h2 className="font-semibold">Entri jurnal</h2>
-      {records.length ? records.map((entry) => <EntryCard key={entry.id} entry={entry} onDelete={() => chooseRemoval(entry)} />)
-        : <p className="themed-card p-3 text-sm text-[var(--text-secondary)]">Belum ada entri pribadi.</p>}
-      {!!examples.length && <details className="space-y-2 rounded-lg border border-[var(--border-subtle)] p-3">
-        <summary className="cursor-pointer text-sm font-medium">Contoh bawaan ({examples.length})</summary>
-        {examples.map((entry) => <EntryCard key={entry.id} entry={entry} onDelete={() => chooseRemoval(entry)} />)}
-      </details>}
-    </section>
-    {adding && <EntryEditor onSave={onCreateEntry} onClose={() => setAdding(false)} />}
-    {removal && <DialogPanel label="Hapus entri jurnal" role="alertdialog" className="workspace-form-dialog" onClose={() => { if (!deleting) setRemoval(undefined); }}>
-      <div className="space-y-3 p-4">
-        <h2 className="text-lg font-semibold">Hapus entri jurnal</h2>
-        <p className="text-sm text-[var(--text-secondary)]">Hapus catatan {removal.symbol} dari jurnal?</p>
-        {deleteError && <p role="alert" className="ds-note">{deleteError}</p>}
-        <div className="flex justify-end gap-2">
-          <Control disabled={deleting} onClick={() => setRemoval(undefined)}>Batal</Control>
-          <Control disabled={deleting} className="ds-control--primary" onClick={() => void deleteSelected()}>Hapus entri</Control>
-        </div>
-      </div>
-    </DialogPanel>}
-  </div>;
-}
-
-function EntryEditor({ onSave, onClose }: { onSave: Props['onCreateEntry']; onClose: () => void }) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const requestId = useRef<string | null>(null);
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (busy) return;
-    const fields = new FormData(event.currentTarget);
-    const text = (name: string) => String(fields.get(name) ?? '');
-    const number = (name: string) => text(name) === '' ? undefined : Number(text(name));
-    requestId.current ??= crypto.randomUUID();
-    setBusy(true);
-    setError('');
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
     try {
-      await onSave({
-        requestId: requestId.current, symbol: text('symbol'), entryPrice: Number(text('entry')), exitPrice: number('exit'),
-        stopLoss: number('stop'), takeProfit: number('target'), rMultiple: number('r'), pnlUsd: number('pnl'),
-        direction: text('direction') as NewJournalEntry['direction'], session: text('session') as NewJournalEntry['session'],
-        outcome: text('outcome') as NewJournalEntry['outcome'], emotion: text('emotion') as NewJournalEntry['emotion'],
-        setupReason: text('setup'), evaluationNote: text('review'),
+      await onCreateEntry({
+        symbol,
+        direction,
+        session,
+        entryPrice: Number(entryPrice) || 0,
+        exitPrice: exitPrice ? Number(exitPrice) : null,
+        rMultiple: Number(rMultiple) || 0,
+        pnlUsd: Number(pnlUsd) || 0,
+        outcome,
+        emotion,
+        setupName,
+        setupReason,
+        evaluationNote,
+        screenshotNote,
+        checklistPassed,
+        riskUsd: riskResult?.riskAmount ?? null,
       });
-      onClose();
-    } catch (error) { setError(apiErrorMessage(error, 'Entri belum dapat disimpan.')); }
-    finally { setBusy(false); }
-  }
-  return <DialogPanel label="Entri trading baru" className="workspace-form-dialog" onClose={() => { if (!busy) onClose(); }}>
-    <form className="space-y-3 p-4 sm:p-5" onSubmit={(event) => void submit(event)} onChange={() => { requestId.current = null; }}>
-      <h2 className="text-lg font-semibold">Entri trading baru</h2>
-      <fieldset disabled={busy} className="grid min-w-0 gap-2 sm:grid-cols-2">
-        <label className="ds-label">Simbol<input className="ds-field" name="symbol" required maxLength={80} placeholder="XAUUSD" /></label>
-        <label className="ds-label">Arah<select className="ds-field" name="direction"><option value="buy">Buy</option><option value="sell">Sell</option></select></label>
-        <label className="ds-label">Sesi<select className="ds-field" name="session" defaultValue="london">{Object.entries(sessions).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>
-        <label className="ds-label">Hasil<select className="ds-field" name="outcome">{Object.entries(outcomes).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>
-        <label className="ds-label">Harga masuk<input className="ds-field" name="entry" type="number" step="any" required /></label>
-        <label className="ds-label">Harga keluar<input className="ds-field" name="exit" type="number" step="any" /></label>
-        <label className="ds-label">Stop loss<input className="ds-field" name="stop" type="number" step="any" /></label>
-        <label className="ds-label">Take profit<input className="ds-field" name="target" type="number" step="any" /></label>
-        <label className="ds-label">PnL (USD)<input className="ds-field" name="pnl" type="number" step="any" /></label>
-        <label className="ds-label">R-multiple<input className="ds-field" name="r" type="number" step="any" /></label>
-        <label className="ds-label">Emosi<select className="ds-field" name="emotion">{Object.entries(emotions).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>
-        <label className="ds-label">Setup<input className="ds-field" name="setup" maxLength={4000} /></label>
-        <label className="ds-label sm:col-span-2">Catatan evaluasi<textarea className="ds-field resize-y" name="review" rows={2} maxLength={4000} /></label>
-      </fieldset>
-      {error && <p className="ds-note" role="alert">{error}</p>}
-      <div className="flex justify-end gap-2">
-        <Control disabled={busy} onClick={onClose}>Tutup</Control>
-        <Control disabled={busy} className="ds-control--primary" type="submit">{busy ? 'Menyimpan…' : 'Simpan entri'}</Control>
+      setSetupName('');
+      setSetupReason('');
+      setEvaluationNote('');
+      setScreenshotNote('');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Gagal menyimpan entri jurnal');
+    }
+  };
+
+  const importCsv = async () => {
+    setErrorMsg(null);
+    setCsvNotice(null);
+    try {
+      const res = await apiRequest<{ importedCount: number; skippedCount: number }>('/api/journal/import-csv', {
+        method: 'POST',
+        body: { csvText },
+      });
+      setCsvNotice(`${res.importedCount} baris trade diimpor (${res.skippedCount} dilewati).`);
+      setCsvText('');
+      await onRefreshJournal?.();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Gagal mengimpor CSV trading.');
+    }
+  };
+
+  const { stats, entries } = journal;
+  const equityCurve = stats.equityCurve ?? [];
+  const lastClosed = entries.find((e) => e.outcome !== 'open');
+  const cooldownRecommended =
+    todayCheckIn?.tilt_risk_level === 'high' ||
+    (lastClosed?.outcome === 'loss' && (lastClosed.emotion === 'fomo' || lastClosed.emotion === 'revenge' || lastClosed.emotion === 'tilted'));
+
+  // Build SVG polyline points for Equity Curve
+  const svgPoints = (() => {
+    if (equityCurve.length === 0) return '';
+    const values = [0, ...equityCurve.map((p) => p.cumulativePnlUsd)];
+    const min = Math.min(...values);
+    const max = Math.max(...values);
+    const span = max - min || 1;
+    return values
+      .map((val, idx) => {
+        const x = Math.round((idx / Math.max(1, values.length - 1)) * 580 + 10);
+        const y = Math.round(130 - ((val - min) / span) * 110);
+        return `${x},${y}`;
+      })
+      .join(' ');
+  })();
+
+  return (
+    <div className="mx-auto max-w-[92rem] space-y-4">
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-subtle)] pb-3">
+        <div>
+          <p className="text-xs font-mono-num font-semibold text-[var(--accent)]">TRADING PRO · ANALITIK & DISIPLIN MANUAL</p>
+          <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">Jurnal Trading Pro & Evaluasi Emosi</h1>
+          <p className="mt-1 text-xs text-[var(--text-secondary)]">
+            Hanya pencatatan manual & perhitungan matematis historis. Tidak ada eksekusi order otomatis.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <a
+            href="/api/journal/export/csv"
+            download="llamrei-trading-journal.csv"
+            className="ds-control ds-control--outline"
+          >
+            <Download aria-hidden="true" /> Ekspor CSV
+          </a>
+          <Control className="ds-control--outline" onClick={() => setCsvOpen((v) => !v)}>
+            <FileSpreadsheet aria-hidden="true" /> Impor CSV
+          </Control>
+          <Control
+            className="ds-control--primary"
+            onClick={() =>
+              onAskLlamreiPattern(
+                `Evaluasi pola jurnal trading saya (${stats.closedTrades} trade tertutup, Win Rate ${stats.winRatePercent}%, Expectancy ${stats.expectancyR ?? '-'}R, Total R ${stats.totalR}, Tilt Loss ${stats.tiltLossCount}). Beri aturan perbaikan disiplin spesifik.`,
+              )
+            }
+          >
+            <TrendingUp aria-hidden="true" /> Analisis Pola oleh JARVIS
+          </Control>
+        </div>
+      </header>
+
+      {cooldownRecommended && (
+        <div role="status" className="ds-note flex items-start gap-2 border-[var(--border-accent)]">
+          <ShieldAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-[var(--warning)]" />
+          <div>
+            <p className="font-semibold text-[var(--warning)]">Peringatan Cooldown & Tilt Guard</p>
+            <p className="text-xs text-[var(--text-secondary)]">
+              Check-in hari ini berisiko tinggi atau trade terakhir rugi dalam kondisi emosional. Ambil jeda minimal 15 menit sebelum evaluasi setup berikutnya.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {errorMsg && <p role="alert" className="ds-note">{errorMsg}</p>}
+      {csvNotice && <p role="status" className="ds-note text-[var(--success)]">{csvNotice}</p>}
+
+      {csvOpen && (
+        <section className="themed-card space-y-2 p-4 text-sm">
+          <h2 className="text-sm font-semibold">Impor Pernyataan Trade (CSV)</h2>
+          <p className="text-xs text-[var(--text-secondary)]">
+            Format header: <code className="font-mono-num">symbol,direction,session,entry_price,r_multiple,pnl_usd,outcome,emotion</code>
+          </p>
+          <textarea
+            aria-label="Konten CSV trade"
+            rows={4}
+            className="ds-field font-mono-num text-xs"
+            value={csvText}
+            onChange={(e) => setCsvText(e.target.value)}
+            placeholder={'symbol,direction,session,entry_price,r_multiple,pnl_usd,outcome,emotion\nXAUUSD,buy,london,2640,1.5,150,win,calm'}
+          />
+          <div className="flex flex-wrap gap-2">
+            <Control className="ds-control--primary" disabled={!csvText.trim()} onClick={() => void importCsv()}>
+              Impor CSV Sekarang
+            </Control>
+            <Control className="ds-control--outline" onClick={() => setCsvOpen(false)}>Tutup</Control>
+          </div>
+        </section>
+      )}
+
+      {/* KPI Strip */}
+      <section aria-label="Metrik performa trading" className="grid grid-cols-2 gap-3 lg:grid-cols-6">
+        <div className="themed-card p-3">
+          <p className="text-xs text-[var(--text-secondary)]">Win Rate</p>
+          <p className="font-mono-num text-lg font-bold text-[var(--accent)]">{stats.winRatePercent}% ({stats.closedTrades})</p>
+        </div>
+        <div className="themed-card p-3">
+          <p className="text-xs text-[var(--text-secondary)]">Total R-Multiple</p>
+          <p className={`font-mono-num text-lg font-bold ${stats.totalR >= 0 ? 'text-[var(--success)]' : 'text-[var(--danger)]'}`}>
+            {stats.totalR >= 0 ? `+${stats.totalR}R` : `${stats.totalR}R`}
+          </p>
+        </div>
+        <div className="themed-card p-3">
+          <p className="text-xs text-[var(--text-secondary)]">Net PnL (USD)</p>
+          <p className={`font-mono-num text-lg font-bold ${stats.netPnlUsd >= 0 ? 'text-[var(--success)]' : 'text-[var(--danger)]'}`}>
+            ${stats.netPnlUsd}
+          </p>
+        </div>
+        <div className="themed-card p-3">
+          <p className="text-xs text-[var(--text-secondary)]">Expectancy</p>
+          <p className="font-mono-num text-lg font-bold text-[var(--text-primary)]">
+            {stats.expectancyR !== null ? `${stats.expectancyR}R` : 'Belum ada data'}
+          </p>
+        </div>
+        <div className="themed-card p-3">
+          <p className="text-xs text-[var(--text-secondary)]">Profit Factor</p>
+          <p className="font-mono-num text-lg font-bold text-[var(--text-primary)]">
+            {stats.profitFactor !== null ? stats.profitFactor : '—'}
+          </p>
+        </div>
+        <div className="themed-card p-3">
+          <p className="text-xs text-[var(--text-secondary)]">Max Drawdown</p>
+          <p className="font-mono-num text-lg font-bold text-[var(--danger)]">-${stats.maxDrawdownUsd}</p>
+        </div>
+      </section>
+
+      <div className="themed-card border-[var(--border-accent)] p-3 text-sm text-[var(--text-primary)]">
+        {stats.patternSummary}
       </div>
-    </form>
-  </DialogPanel>;
+
+      {/* Equity Curve + Session Breakdown + Position Risk Calculator */}
+      <div className="grid gap-4 xl:grid-cols-12">
+        <section className="themed-card space-y-3 p-4 xl:col-span-7">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-base font-semibold">Kurva Ekuitas Kumulatif (USD)</h2>
+              <p className="text-xs text-[var(--text-secondary)]">Dihitung dari {equityCurve.length} trade tertutup</p>
+            </div>
+            <Control className="ds-control--outline" aria-pressed={showEquityTable} onClick={() => setShowEquityTable((v) => !v)}>
+              <Table2 aria-hidden="true" /> {showEquityTable ? 'Lihat grafik' : 'Lihat tabel data'}
+            </Control>
+          </div>
+          {equityCurve.length === 0 ? (
+            <p className="py-6 text-sm text-[var(--text-secondary)]">Belum ada trade tertutup untuk kurva ekuitas.</p>
+          ) : showEquityTable ? (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="border-b border-[var(--border-subtle)] text-[var(--text-secondary)]">
+                    <th className="py-2 pr-3">#</th>
+                    <th className="py-2 pr-3">Pair</th>
+                    <th className="py-2 pr-3">Kumulatif PnL</th>
+                    <th className="py-2 pr-3">Kumulatif R</th>
+                    <th className="py-2">Drawdown</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {equityCurve.map((pt) => (
+                    <tr key={pt.id} className="border-b border-[var(--border-subtle)] font-mono-num">
+                      <td className="py-1.5 pr-3">{pt.index}</td>
+                      <td className="py-1.5 pr-3">{pt.symbol}</td>
+                      <td className="py-1.5 pr-3">${pt.cumulativePnlUsd}</td>
+                      <td className="py-1.5 pr-3">{pt.cumulativeR}R</td>
+                      <td className="py-1.5 text-[var(--danger)]">-${pt.drawdownUsd}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <figure>
+              <svg viewBox="0 0 600 150" role="img" aria-label={`Grafik kurva ekuitas dari ${equityCurve.length} trade tertutup`} className="h-36 w-full rounded-lg bg-[var(--bg-elevated)]">
+                <polyline fill="none" stroke="var(--accent)" strokeWidth="2.5" points={svgPoints} />
+              </svg>
+              <figcaption className="mt-1 text-xs text-[var(--text-secondary)]">
+                Gross Profit: ${stats.grossProfitUsd} · Gross Loss: ${stats.grossLossUsd} · Calm Win Rate: {stats.calmWinRatePercent}% · Tilt Loss: {stats.tiltLossCount}×
+              </figcaption>
+            </figure>
+          )}
+
+          <div className="grid grid-cols-2 gap-2 pt-2 sm:grid-cols-4">
+            {(stats.sessionBreakdown ?? []).map((sess) => (
+              <div key={sess.session} className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-2.5 text-xs">
+                <p className="font-semibold uppercase text-[var(--text-secondary)]">{sess.session.replace('_', ' ')}</p>
+                <p className="font-mono-num font-bold text-[var(--text-primary)]">{sess.trades} trade · {sess.winRatePercent}%</p>
+                <p className={`font-mono-num ${sess.netPnlUsd >= 0 ? 'text-[var(--success)]' : 'text-[var(--danger)]'}`}>
+                  {sess.totalR}R (${sess.netPnlUsd})
+                </p>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        {/* Risk Calculator */}
+        <section className="themed-card space-y-3 p-4 xl:col-span-5">
+          <div className="flex items-center gap-2">
+            <Calculator aria-hidden="true" className="size-4 text-[var(--accent)]" />
+            <h2 className="text-base font-semibold">Kalkulator Ukuran Posisi & Risiko</h2>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <label className="ds-label">Modal (USD)<input className="ds-field font-mono-num" type="number" step="any" value={calcBalance} onChange={(e) => setCalcBalance(e.target.value)} /></label>
+            <label className="ds-label">Risiko (%)<input className="ds-field font-mono-num" type="number" step="0.1" value={calcRiskPct} onChange={(e) => setCalcRiskPct(e.target.value)} /></label>
+            <label className="ds-label">Harga Entry<input className="ds-field font-mono-num" type="number" step="any" value={calcEntry} onChange={(e) => setCalcEntry(e.target.value)} /></label>
+            <label className="ds-label">Stop Loss<input className="ds-field font-mono-num" type="number" step="any" value={calcStop} onChange={(e) => setCalcStop(e.target.value)} /></label>
+            <label className="ds-label col-span-2">Ukuran Kontrak / Lot<input className="ds-field font-mono-num" type="number" step="1" value={calcContract} onChange={(e) => setCalcContract(e.target.value)} /></label>
+          </div>
+          {riskResult ? (
+            <div className="grid grid-cols-2 gap-2 rounded-lg border border-[var(--border-accent)] bg-[var(--accent-soft)] p-3 text-xs">
+              <div><p className="text-[var(--text-secondary)]">Risiko Maksimal</p><p className="font-mono-num text-sm font-bold">${riskResult.riskAmount}</p></div>
+              <div><p className="text-[var(--text-secondary)]">Jarak Stop</p><p className="font-mono-num text-sm font-bold">{riskResult.stopDistance}</p></div>
+              <div><p className="text-[var(--text-secondary)]">Unit</p><p className="font-mono-num text-sm font-bold">{riskResult.suggestedUnits}</p></div>
+              <div><p className="text-[var(--text-secondary)]">Estimasi Lot</p><p className="font-mono-num text-sm font-bold">{riskResult.suggestedLots} lot</p></div>
+            </div>
+          ) : (
+            <p className="text-xs text-[var(--danger)]">Masukkan angka positif dengan Entry berbeda dari Stop Loss.</p>
+          )}
+        </section>
+      </div>
+
+      {/* Add Entry Form */}
+      <form onSubmit={(e) => void submit(e)} className="themed-card space-y-3 p-4">
+        <h2 className="text-base font-semibold">Catat Trade Manual (Tanpa Eksekusi Order)</h2>
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <label className="ds-label">Pair / Simbol<input className="ds-field font-mono-num" value={symbol} onChange={(e) => setSymbol(e.target.value)} placeholder="XAUUSD" /></label>
+          <label className="ds-label">Arah
+            <select className="ds-field" value={direction} onChange={(e) => setDirection(e.target.value as TradingJournalEntryItem['direction'])}>
+              <option value="buy">BUY / LONG</option>
+              <option value="sell">SELL / SHORT</option>
+            </select>
+          </label>
+          <label className="ds-label">Sesi Pasar
+            <select className="ds-field" value={session} onChange={(e) => setSession(e.target.value as TradingJournalEntryItem['session'])}>
+              <option value="sydney">Sydney</option>
+              <option value="tokyo">Tokyo</option>
+              <option value="london">London</option>
+              <option value="new_york">New York</option>
+            </select>
+          </label>
+          <label className="ds-label">Hasil
+            <select className="ds-field" value={outcome} onChange={(e) => setOutcome(e.target.value as TradingJournalEntryItem['outcome'])}>
+              <option value="win">WIN</option>
+              <option value="loss">LOSS</option>
+              <option value="breakeven">BREAKEVEN</option>
+              <option value="open">OPEN</option>
+            </select>
+          </label>
+          <label className="ds-label">Entry<input className="ds-field font-mono-num" type="number" step="any" value={entryPrice} onChange={(e) => setEntryPrice(e.target.value)} /></label>
+          <label className="ds-label">Exit<input className="ds-field font-mono-num" type="number" step="any" value={exitPrice} onChange={(e) => setExitPrice(e.target.value)} /></label>
+          <label className="ds-label">R-Multiple<input className="ds-field font-mono-num" type="number" step="0.1" value={rMultiple} onChange={(e) => setRMultiple(e.target.value)} /></label>
+          <label className="ds-label">Kondisi Emosi
+            <select className="ds-field" value={emotion} onChange={(e) => setEmotion(e.target.value as TradingJournalEntryItem['emotion'])}>
+              <option value="focused">Focused</option>
+              <option value="calm">Calm</option>
+              <option value="hesitant">Hesitant</option>
+              <option value="fomo">FOMO</option>
+              <option value="revenge">Revenge</option>
+              <option value="tilted">Tilted</option>
+            </select>
+          </label>
+        </div>
+
+        <div className="grid gap-3 sm:grid-cols-4">
+          <label className="ds-label">PnL (USD)<input className="ds-field font-mono-num" type="number" step="any" value={pnlUsd} onChange={(e) => setPnlUsd(e.target.value)} /></label>
+          <label className="ds-label">Nama Setup<input className="ds-field" value={setupName} onChange={(e) => setSetupName(e.target.value)} placeholder="Sweep + FVG" /></label>
+          <label className="ds-label">Alasan Setup<input className="ds-field" value={setupReason} onChange={(e) => setSetupReason(e.target.value)} placeholder="Struktur & konfluensi..." /></label>
+          <label className="ds-label">Catatan / Ref Screenshot<input className="ds-field" value={evaluationNote} onChange={(e) => setEvaluationNote(e.target.value)} placeholder="Evaluasi disiplin..." /></label>
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <label className="flex min-h-11 items-center gap-2 text-xs text-[var(--text-primary)]">
+            <input type="checkbox" checked={checklistPassed} onChange={(e) => setChecklistPassed(e.target.checked)} />
+            Pre-trade checklist & batas risiko harian telah dipatuhi
+          </label>
+          <Control type="submit" className="ds-control--primary">Simpan Entri Jurnal</Control>
+        </div>
+      </form>
+
+      {/* Entries List */}
+      <section aria-label="Daftar entri jurnal" className="space-y-2">
+        {entries.map((e) => (
+          <article key={e.id} className="themed-card space-y-1 p-3 text-sm">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2 font-mono-num">
+                <span className="font-bold">{e.symbol}</span>
+                <span className={e.direction === 'buy' ? 'text-[var(--success)] font-semibold' : 'text-[var(--danger)] font-semibold'}>
+                  {e.direction.toUpperCase()}
+                </span>
+                <span className="text-xs text-[var(--text-secondary)]">· {e.session.toUpperCase()}</span>
+                <span className="rounded bg-[var(--bg-elevated)] px-2 py-0.5 text-xs text-[var(--text-primary)]">{e.emotion.toUpperCase()}</span>
+                {e.setup_name && <span className="rounded bg-[var(--accent-soft)] px-2 py-0.5 text-xs text-[var(--accent)]">{e.setup_name}</span>}
+              </div>
+              <div className="flex items-center gap-2 font-mono-num">
+                <span className={`font-bold ${e.r_multiple >= 0 ? 'text-[var(--success)]' : 'text-[var(--danger)]'}`}>
+                  {e.r_multiple >= 0 ? `+${e.r_multiple}R` : `${e.r_multiple}R`} (${e.pnl_usd})
+                </span>
+                <span className="rounded bg-[var(--bg-elevated)] px-2 py-0.5 text-xs">{e.outcome.toUpperCase()}</span>
+                <Control
+                  aria-label={`Hapus trade ${e.symbol}`}
+                  onClick={async () => {
+                    setErrorMsg(null);
+                    try {
+                      await onDeleteEntry(e.id);
+                    } catch (err) {
+                      setErrorMsg(err instanceof Error ? err.message : 'Gagal menghapus entri jurnal');
+                    }
+                  }}
+                >
+                  <Trash2 aria-hidden="true" />
+                </Control>
+              </div>
+            </div>
+            {e.setup_reason && <p className="text-xs text-[var(--text-secondary)]">Setup: {e.setup_reason}</p>}
+            {e.evaluation_note && <p className="text-xs text-[var(--text-muted)]">Evaluasi: {e.evaluation_note}</p>}
+          </article>
+        ))}
+      </section>
+    </div>
+  );
 }

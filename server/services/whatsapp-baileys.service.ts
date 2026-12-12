@@ -49,10 +49,9 @@ let reconnectAttempts = 0;
 let reconnectTimer: NodeJS.Timeout | null = null;
 let heartbeatInterval: NodeJS.Timeout | null = null;
 
-// Primary in-memory chat cache (hydrated on first use of an open database).
+// Primary in-memory chat cache (hydrated from SQLite on startup)
 const chatThreads = new Map<string, BaileysChatThread>();
 const groupMetaCache = new Map<string, string>();
-let archiveConnection: ReturnType<typeof getDb> | undefined;
 
 /**
  * Hydrate threads and recent messages from persistent SQLite storage
@@ -60,9 +59,6 @@ let archiveConnection: ReturnType<typeof getDb> | undefined;
 function loadThreadsFromDb(): void {
   try {
     const db = getDb();
-    if (archiveConnection === db) return;
-    chatThreads.clear();
-    groupMetaCache.clear();
     const rows = db.prepare('SELECT * FROM wa_chat_threads ORDER BY updated_at DESC').all() as Array<{
       chat_jid: string;
       name: string;
@@ -104,7 +100,6 @@ function loadThreadsFromDb(): void {
         groupMetaCache.set(r.chat_jid, r.name);
       }
     }
-    archiveConnection = db;
     console.log(`[baileys] Hydrated ${chatThreads.size} chat threads from persistent SQLite storage`);
   } catch {
     // Database might not be initialized yet during isolated tests
@@ -147,6 +142,9 @@ function persistMessageToDb(msg: BaileysChatMessage): void {
   }
 }
 
+// Initial hydration from DB
+loadThreadsFromDb();
+
 async function resolveGroupSubject(groupJid: string): Promise<string> {
   if (groupMetaCache.has(groupJid)) return groupMetaCache.get(groupJid)!;
   if (sock) {
@@ -164,7 +162,6 @@ async function resolveGroupSubject(groupJid: string): Promise<string> {
 }
 
 export function getBaileysStatus(): BaileysStatus {
-  loadThreadsFromDb();
   return {
     status: connectionStatus,
     qrDataUrl: currentQrDataUrl,
@@ -176,7 +173,6 @@ export function getBaileysStatus(): BaileysStatus {
 }
 
 export function listBaileysThreads(): BaileysChatThread[] {
-  loadThreadsFromDb();
   return Array.from(chatThreads.values()).sort((a, b) => {
     const timeA = b.messages[b.messages.length - 1]?.id ?? b.lastTimestamp ?? '';
     const timeB = a.messages[a.messages.length - 1]?.id ?? a.lastTimestamp ?? '';
@@ -185,7 +181,6 @@ export function listBaileysThreads(): BaileysChatThread[] {
 }
 
 export function getBaileysThread(chatJid: string): BaileysChatThread | null {
-  loadThreadsFromDb();
   return chatThreads.get(chatJid) ?? null;
 }
 
@@ -257,18 +252,21 @@ export async function sendBaileysMessage(
   return { ok: true, messageId: msgId };
 }
 
+function getConfiguredWaAliases(): string[] {
+  const fromEnv = (process.env.LLAMREI_WA_ALIASES ?? '')
+    .split(',')
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+  return fromEnv.length > 0 ? fromEnv : ['@saya', '@me'];
+}
+
 // Zero-Token-Burn Rule-based Triage (Pure Regex/Code, Zero AI Ban Risk)
 function ruleBasedUrgencyTriage(
   text: string,
-  senderName: string,
+  _senderName: string,
 ): { isMention: boolean; urgency: 'high' | 'medium' | 'low'; intent: string } {
   const lower = text.toLowerCase();
-  const isMention =
-    lower.includes('arthur') ||
-    lower.includes('@arthur') ||
-    lower.includes('art') ||
-    lower.includes('reezan') ||
-    lower.includes('312023002');
+  const isMention = getConfiguredWaAliases().some((alias) => lower.includes(alias));
 
   const isHigh =
     lower.includes('urgent') ||
@@ -441,7 +439,7 @@ export async function initBaileysClient(): Promise<void> {
         }
 
         connectedUserJid = sock?.user?.id ? sock.user.id.split(':')[0] + '@s.whatsapp.net' : null;
-        connectedUserName = sock?.user?.name ?? 'Arthur Reezan';
+        connectedUserName = sock?.user?.name ?? 'Perangkat Utama';
         console.log(`[baileys] WhatsApp connected as ${connectedUserName} (${connectedUserJid})`);
         sseBus.emit('wa:status', getBaileysStatus());
 
@@ -548,7 +546,7 @@ export async function initBaileysClient(): Promise<void> {
               senderName,
               new Date().toISOString(),
               text.slice(0, 300),
-              triage.isMention ? '@Arthur' : proposal.hasProposal ? 'Event Proposal' : 'Topic Keyword',
+              triage.isMention ? 'Mention' : proposal.hasProposal ? 'Event Proposal' : 'Topic Keyword',
               proposal.hasProposal ? 'meeting_invite' : triage.intent,
               proposal.hasProposal ? 'high' : triage.urgency,
               `hash_${Date.now()}_${msg.key.id}`,

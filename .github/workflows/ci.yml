@@ -1,0 +1,36 @@
+name: LLAMREI CI
+
+on:
+  push:
+    branches: [develop/llamrei-4, feat/antigravity-studio]
+  pull_request:
+    branches: [develop/llamrei-4, main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck frontend and backend
+        run: npm run typecheck
+
+      - name: Run automated test suite (disposable memory DB)
+        env:
+          LLAMREI_DB_PATH: ':memory:'
+          LLAMREI_DISABLE_LIBSECRET: '1'
+        run: npm test
+
+      - name: Verify Vite production build and chunk sizes
+        run: npm run build
+
+      - name: Verify SQLite migration, online backup, and isolated restore
+        run: node scripts/verify-backup-restore.mjs

@@ -397,7 +397,8 @@ export async function importWhatsAppExport(input: {
 
   const lines = parseWhatsAppChatLines(text);
   const rawAliases = (input.aliases ?? []).map((a) => a.trim().toLowerCase()).filter((a) => a.length > 0);
-  const aliases = rawAliases.length > 0 ? rawAliases : ['arthur', '@arthur', 'reezan', '312023002'];
+  const envAliases = (process.env.LLAMREI_WA_ALIASES ?? '').split(',').map((a) => a.trim().toLowerCase()).filter(Boolean);
+  const aliases = rawAliases.length > 0 ? rawAliases : envAliases.length > 0 ? envAliases : ['arthur', '@arthur', '@saya', '@me'];
 
   let matchedTags = 0;
   let insertedNew = 0;

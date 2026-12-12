@@ -1,5 +1,8 @@
+import { MessageCircle, RefreshCw, Search, Upload, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import type { BaileysChatThread, BaileysStatus, PhoneNotificationItem, WaTagMentionItem } from '../../types/llamrei';
+import { Control } from '../ui/Control';
+import { DialogPanel } from '../ui/DialogPanel';
 
 interface Props {
   mentions: WaTagMentionItem[];
@@ -58,8 +61,8 @@ export function WaTagInboxView({
 
   // Import drawer/modal state
   const [showImportModal, setShowImportModal] = useState(false);
-  const [groupName, setGroupName] = useState('Grup BEM FEB / Skripsi');
-  const [aliasesText, setAliasesText] = useState('Arthur, @Arthur, Reezan, 312023002');
+  const [groupName, setGroupName] = useState('Grup Proyek & Koordinasi');
+  const [aliasesText, setAliasesText] = useState('Saya, @me');
   const [pasteText, setPasteText] = useState('');
   const [importResult, setImportResult] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -68,15 +71,15 @@ export function WaTagInboxView({
   const getTopicBadge = (topic?: string) => {
     switch (topic) {
       case 'skripsi':
-        return { label: '📚 Skripsi S1', bg: 'rgba(168, 85, 247, 0.15)', text: '#c084fc', border: 'rgba(168, 85, 247, 0.3)' };
+        return { label: '📚 Skripsi S1', bg: 'var(--bg-elevated)', text: 'var(--agent)', border: 'var(--border-subtle)' };
       case 'rapat_organisasi':
-        return { label: '🏛️ BEM FEB', bg: 'rgba(59, 130, 246, 0.15)', text: '#60a5fa', border: 'rgba(59, 130, 246, 0.3)' };
+        return { label: '🏛️ Organisasi', bg: 'var(--bg-elevated)', text: 'var(--accent-2)', border: 'var(--border-subtle)' };
       case 'tugas_kuliah':
-        return { label: '🎓 Tugas Kuliah', bg: 'rgba(245, 158, 11, 0.15)', text: '#fbbf24', border: 'rgba(245, 158, 11, 0.3)' };
+        return { label: '🎓 Tugas Kuliah', bg: 'var(--bg-elevated)', text: 'var(--warning)', border: 'var(--border-subtle)' };
       case 'ajakan_pergi':
-        return { label: '☕ Hangout', bg: 'rgba(236, 72, 153, 0.15)', text: '#f472b6', border: 'rgba(236, 72, 153, 0.3)' };
+        return { label: '☕ Hangout', bg: 'var(--bg-elevated)', text: 'var(--danger)', border: 'var(--border-subtle)' };
       default:
-        return { label: '📢 Umum', bg: 'rgba(255, 255, 255, 0.06)', text: '#94a3b8', border: 'rgba(255, 255, 255, 0.1)' };
+        return { label: '📢 Umum', bg: 'var(--bg-elevated)', text: 'var(--text-secondary)', border: 'var(--border-subtle)' };
     }
   };
 
@@ -139,10 +142,13 @@ export function WaTagInboxView({
     if (e) e.preventDefault();
     if (!replyText.trim() || isSending || !activeThread || !onSendBaileysMessage) return;
 
+    setErrorMsg(null);
     setIsSending(true);
     try {
       await onSendBaileysMessage(activeThread.chatJid, replyText.trim());
       setReplyText('');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Gagal mengirim pesan WhatsApp.');
     } finally {
       setIsSending(false);
     }
@@ -150,11 +156,23 @@ export function WaTagInboxView({
 
   const handleSyncGroups = async () => {
     if (!onSyncBaileysGroups || isSyncing) return;
+    setErrorMsg(null);
     setIsSyncing(true);
     try {
       await onSyncBaileysGroups();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Gagal menyinkronkan grup WhatsApp.');
     } finally {
       setIsSyncing(false);
+    }
+  };
+
+  const runAction = async (fn: () => Promise<void> | undefined, fallback: string) => {
+    setErrorMsg(null);
+    try {
+      await fn();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : fallback);
     }
   };
 
@@ -186,14 +204,14 @@ export function WaTagInboxView({
       >
         <div className="flex items-center gap-3">
           <div
-            className="w-9 h-9 rounded-xl flex items-center justify-center font-bold text-lg shrink-0 shadow-sm"
+            className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 border"
             style={{
-              background: baileys?.status === 'connected' ? 'rgba(0, 217, 146, 0.15)' : 'rgba(255, 255, 255, 0.05)',
-              color: baileys?.status === 'connected' ? '#00d992' : '#94a3b8',
-              border: `1px solid ${baileys?.status === 'connected' ? 'rgba(0, 217, 146, 0.3)' : 'rgba(255, 255, 255, 0.08)'}`,
+              background: baileys?.status === 'connected' ? 'var(--accent-soft)' : 'var(--bg-elevated)',
+              color: baileys?.status === 'connected' ? 'var(--success)' : 'var(--text-secondary)',
+              borderColor: baileys?.status === 'connected' ? 'var(--border-accent)' : 'var(--border-subtle)',
             }}
           >
-            💬
+            <MessageCircle className="size-4" aria-hidden="true" />
           </div>
           <div>
             <div className="flex items-center gap-2">
@@ -201,23 +219,18 @@ export function WaTagInboxView({
               <span
                 className="text-[10px] font-mono-num font-semibold px-2 py-0.5 rounded-full border flex items-center gap-1.5"
                 style={{
-                  background:
-                    baileys?.status === 'connected'
-                      ? 'rgba(0, 217, 146, 0.12)'
-                      : baileys?.status === 'awaiting_qr'
-                        ? 'rgba(245, 158, 11, 0.15)'
-                        : 'rgba(255, 255, 255, 0.05)',
+                  background: 'var(--bg-elevated)',
                   color:
                     baileys?.status === 'connected'
-                      ? '#00d992'
+                      ? 'var(--success)'
                       : baileys?.status === 'awaiting_qr'
-                        ? '#f59e0b'
-                        : '#94a3b8',
+                        ? 'var(--warning)'
+                        : 'var(--text-secondary)',
                   borderColor:
                     baileys?.status === 'connected'
-                      ? 'rgba(0, 217, 146, 0.3)'
+                      ? 'var(--border-accent)'
                       : baileys?.status === 'awaiting_qr'
-                        ? 'rgba(245, 158, 11, 0.3)'
+                        ? 'var(--warning)'
                         : 'var(--border-subtle)',
                 }}
               >
@@ -226,14 +239,14 @@ export function WaTagInboxView({
                   style={{
                     background:
                       baileys?.status === 'connected'
-                        ? '#00d992'
+                        ? 'var(--success)'
                         : baileys?.status === 'awaiting_qr'
-                          ? '#f59e0b'
-                          : '#64748b',
+                          ? 'var(--warning)'
+                          : 'var(--text-muted)',
                   }}
                 />
                 {baileys?.status === 'connected'
-                  ? `TERHUBUNG: ${baileys.userName ?? 'Arthur Reezan'}`
+                  ? `TERHUBUNG: ${baileys.userName ?? 'Perangkat Utama'}`
                   : baileys?.status === 'awaiting_qr'
                     ? 'SCAN QR CODE DIPERLUKAN'
                     : baileys?.status === 'connecting'
@@ -250,69 +263,71 @@ export function WaTagInboxView({
         <div className="flex items-center gap-2">
           {baileys?.status === 'connected' ? (
             <>
-              <button
-                onClick={handleSyncGroups}
+              <Control
+                onClick={() => void handleSyncGroups()}
                 disabled={isSyncing}
-                className="px-2.5 py-1.5 rounded-lg text-xs font-medium border flex items-center gap-1.5 hover:bg-white/5 transition cursor-pointer"
-                style={{ background: 'var(--bg-void)', borderColor: 'var(--border-subtle)' }}
+                className="ds-control--outline text-xs"
                 title="Sinkronisasi ulang daftar grup WhatsApp yang Anda ikuti"
               >
-                <span>{isSyncing ? '⏳' : '🔄'}</span>
+                <RefreshCw className={`size-3.5 ${isSyncing ? 'motion-safe:animate-spin' : ''}`} aria-hidden="true" />
                 <span>{isSyncing ? 'Menyinkronkan...' : 'Sinkronkan Grup'}</span>
-              </button>
-              <button
-                onClick={() => onDisconnectBaileys?.()}
-                className="px-2.5 py-1.5 rounded-lg text-xs font-medium border border-rose-500/30 text-rose-400 hover:bg-rose-500/10 transition cursor-pointer"
+              </Control>
+              <Control
+                onClick={() => void runAction(() => onDisconnectBaileys?.(), 'Gagal memutus koneksi WhatsApp.')}
+                className="ds-control--outline text-xs text-[var(--danger)]"
               >
                 Putuskan
-              </button>
+              </Control>
             </>
           ) : (
-            <button
-              onClick={() => onConnectBaileys?.()}
-              className="px-3 py-1.5 rounded-lg text-xs font-semibold border flex items-center gap-1.5 shadow-sm transition cursor-pointer"
-              style={{
-                background: 'var(--accent)',
-                color: 'var(--accent-fg)',
-                borderColor: 'var(--accent)',
-              }}
+            <Control
+              onClick={() => void runAction(() => onConnectBaileys?.(), 'Gagal memulai koneksi WhatsApp.')}
+              className="ds-control--primary text-xs font-semibold"
             >
-              <span>⚡</span>
-              <span>Hubungkan WhatsApp Sekarang</span>
-            </button>
+              ⚡ Hubungkan WhatsApp Sekarang
+            </Control>
           )}
 
-          <button
-            onClick={() => setShowImportModal(true)}
-            className="px-2.5 py-1.5 rounded-lg text-xs font-medium border hover:bg-white/5 transition cursor-pointer"
-            style={{ background: 'var(--bg-void)', borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}
+          <Control
+            onClick={() => {
+              setErrorMsg(null);
+              setImportResult(null);
+              setShowImportModal(true);
+            }}
+            className="ds-control--outline text-xs"
             title="Impor arsip riwayat WhatsApp .txt atau .zip"
           >
-            📥 Impor Arsip Chat
-          </button>
+            <Upload className="size-3.5" aria-hidden="true" /> Impor Arsip Chat
+          </Control>
         </div>
       </div>
+
+      {errorMsg && !showImportModal && (
+        <p role="alert" className="ds-note text-xs text-[var(--danger)]">
+          {errorMsg}
+        </p>
+      )}
 
       {/* QR CODE PAIRING BANNER (If awaiting scan) */}
       {baileys?.status === 'awaiting_qr' && baileys.qrDataUrl && (
         <div
           className="p-4 rounded-xl border flex flex-col md:flex-row items-center gap-4 animate-in fade-in"
-          style={{ background: 'rgba(0, 217, 146, 0.05)', borderColor: 'rgba(0, 217, 146, 0.3)' }}
+          style={{ background: 'var(--accent-soft)', borderColor: 'var(--border-accent)' }}
         >
           <img
             src={baileys.qrDataUrl}
             alt="WhatsApp Pairing QR"
-            className="w-40 h-40 rounded-lg border p-1 shadow-md shrink-0 bg-black"
+            className="w-40 h-40 rounded-lg border p-1 shadow-md shrink-0 bg-[var(--bg-void)]"
             style={{ borderColor: 'var(--border-accent)' }}
           />
           <div className="space-y-2 text-center md:text-left">
-            <h3 className="text-sm font-bold text-emerald-400">Pindai Kode QR WhatsApp</h3>
-            <ol className="text-xs space-y-1 text-slate-300 list-decimal list-inside font-medium">
+            <h3 className="text-sm font-bold text-[var(--success)]">Pindai Kode QR WhatsApp</h3>
+            <ol className="text-xs space-y-1 text-[var(--text-primary)] list-decimal list-inside font-medium">
               <li>Buka WhatsApp di HP Android Anda</li>
               <li>Ketuk Menu titik tiga (⋮) atau Pengaturan ➔ <strong>Perangkat Tertaut (Linked Devices)</strong></li>
               <li>Ketuk <strong>Tautkan Perangkat</strong> dan arahkan kamera HP ke kode QR ini</li>
             </ol>
-            <p className="text-[11px] text-slate-400">
+            <p className="text-[11px] text-[var(--text-secondary)]">
               Koneksi terenkripsi langsung antara browser/server lokal Anda dan jaringan WhatsApp.
             </p>
           </div>
@@ -329,6 +344,7 @@ export function WaTagInboxView({
           {/* Segmented Filter Tabs */}
           <div className="p-2 border-b flex items-center gap-1 shrink-0" style={{ borderColor: 'var(--border-subtle)' }}>
             <button
+              type="button"
               onClick={() => setActiveTab('chats')}
               className="flex-1 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer flex items-center justify-center gap-1.5"
               style={
@@ -342,7 +358,8 @@ export function WaTagInboxView({
                 <span
                   className="px-1.5 py-0.2 rounded-full text-[10px] font-mono-num"
                   style={{
-                    background: activeTab === 'chats' ? 'rgba(0,0,0,0.2)' : 'rgba(255,255,255,0.08)',
+                    background: activeTab === 'chats' ? 'color-mix(in srgb, var(--accent-fg) 18%, transparent)' : 'var(--bg-elevated)',
+                    color: activeTab === 'chats' ? 'var(--accent-fg)' : 'var(--text-primary)',
                   }}
                 >
                   {baileysThreads.length}
@@ -351,6 +368,7 @@ export function WaTagInboxView({
             </button>
 
             <button
+              type="button"
               onClick={() => setActiveTab('mentions')}
               className="flex-1 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer flex items-center justify-center gap-1.5"
               style={
@@ -364,7 +382,8 @@ export function WaTagInboxView({
                 <span
                   className="px-1.5 py-0.2 rounded-full text-[10px] font-mono-num"
                   style={{
-                    background: activeTab === 'mentions' ? 'rgba(0,0,0,0.2)' : 'rgba(255,255,255,0.08)',
+                    background: activeTab === 'mentions' ? 'color-mix(in srgb, var(--accent-fg) 18%, transparent)' : 'var(--bg-elevated)',
+                    color: activeTab === 'mentions' ? 'var(--accent-fg)' : 'var(--text-primary)',
                   }}
                 >
                   {totalMentionsCount}
@@ -373,6 +392,7 @@ export function WaTagInboxView({
             </button>
 
             <button
+              type="button"
               onClick={() => setActiveTab('proposals')}
               className="flex-1 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer flex items-center justify-center gap-1.5"
               style={
@@ -383,7 +403,7 @@ export function WaTagInboxView({
             >
               <span>Agenda</span>
               {pendingProposals.length > 0 && (
-                <span className="px-1.5 py-0.2 rounded-full text-[10px] font-mono-num font-bold bg-amber-500 text-black animate-pulse">
+                <span className="px-1.5 py-0.2 rounded-full text-[10px] font-mono-num font-bold bg-[var(--warning)] text-[var(--accent-fg)]">
                   {pendingProposals.length}
                 </span>
               )}
@@ -394,21 +414,24 @@ export function WaTagInboxView({
           <div className="p-2 border-b shrink-0" style={{ borderColor: 'var(--border-subtle)' }}>
             <div className="relative">
               <input
+                aria-label="Cari obrolan atau pesan WhatsApp"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Cari obrolan / pesan..."
-                className="w-full pl-7 pr-2.5 py-1.5 rounded-lg text-xs border outline-none transition"
+                className="w-full pl-7 pr-6 py-1.5 rounded-lg text-xs border outline-none transition"
                 style={{
                   background: 'var(--bg-void)',
                   borderColor: 'var(--border-subtle)',
                   color: 'var(--text-primary)',
                 }}
               />
-              <span className="absolute left-2.5 top-2 text-xs opacity-40">🔍</span>
+              <Search className="size-3.5 absolute left-2.5 top-2 text-[var(--text-muted)]" aria-hidden="true" />
               {searchQuery && (
                 <button
+                  type="button"
+                  aria-label="Hapus kata kunci pencarian"
                   onClick={() => setSearchQuery('')}
-                  className="absolute right-2 top-1.5 text-xs text-white/40 hover:text-white"
+                  className="absolute right-2 top-1.5 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
                 >
                   ✕
                 </button>
@@ -417,14 +440,14 @@ export function WaTagInboxView({
           </div>
 
           {/* Scrollable list */}
-          <div className="flex-1 overflow-y-auto themed-scroll divide-y divide-white/5">
+          <div className="flex-1 overflow-y-auto themed-scroll divide-y divide-[var(--border-subtle)]">
             {activeTab === 'chats' && (
               <>
                 {filteredThreads.length === 0 ? (
-                  <div className="p-6 text-center text-xs text-[var(--text-muted)] space-y-2">
-                    <span className="text-2xl block">💬</span>
-                    <p className="font-medium">Belum ada obrolan WhatsApp yang tercatat.</p>
-                    <p className="text-[11px] opacity-75">
+                  <div className="p-6 text-center text-xs text-[var(--text-secondary)] space-y-2">
+                    <MessageCircle className="size-6 mx-auto text-[var(--text-secondary)]" aria-hidden="true" />
+                    <p className="font-medium text-[var(--text-primary)]">Belum ada obrolan WhatsApp yang tercatat.</p>
+                    <p className="text-[11px] text-[var(--text-muted)]">
                       Klik tombol <strong>Sinkronkan Grup</strong> di atas untuk memuat daftar grup Anda.
                     </p>
                   </div>
@@ -433,9 +456,10 @@ export function WaTagInboxView({
                     const isSelected = activeThread?.chatJid === thread.chatJid;
                     return (
                       <button
+                        type="button"
                         key={thread.chatJid}
                         onClick={() => setSelectedChatJid(thread.chatJid)}
-                        className="w-full text-left p-3 flex items-start gap-2.5 transition cursor-pointer hover:bg-white/5"
+                        className="w-full text-left p-3 flex items-start gap-2.5 transition cursor-pointer hover:bg-[var(--bg-elevated)]"
                         style={
                           isSelected
                             ? {
@@ -446,10 +470,11 @@ export function WaTagInboxView({
                         }
                       >
                         <div
-                          className="w-8 h-8 rounded-full flex items-center justify-center font-bold text-xs shrink-0 mt-0.5"
+                          className="w-8 h-8 rounded-full flex items-center justify-center font-bold text-xs shrink-0 mt-0.5 border"
                           style={{
-                            background: thread.chatJid.endsWith('@g.us') ? 'rgba(59, 130, 246, 0.2)' : 'rgba(0, 217, 146, 0.2)',
-                            color: thread.chatJid.endsWith('@g.us') ? '#60a5fa' : '#00d992',
+                            background: 'var(--bg-elevated)',
+                            borderColor: 'var(--border-subtle)',
+                            color: thread.chatJid.endsWith('@g.us') ? 'var(--accent)' : 'var(--success)',
                           }}
                         >
                           {thread.chatJid.endsWith('@g.us') ? '👥' : '👤'}
@@ -477,8 +502,8 @@ export function WaTagInboxView({
             {activeTab === 'mentions' && (
               <>
                 {filteredMentions.length === 0 ? (
-                  <div className="p-6 text-center text-xs text-[var(--text-muted)] space-y-1">
-                    <span className="text-2xl block">🏷️</span>
+                  <div className="p-6 text-center text-xs text-[var(--text-secondary)] space-y-1">
+                    <span className="text-2xl block" aria-hidden="true">🏷️</span>
                     <p>Tidak ada mention baru.</p>
                   </div>
                 ) : (
@@ -487,9 +512,10 @@ export function WaTagInboxView({
                     const isSelected = activeMention?.id === mention.id;
                     return (
                       <button
+                        type="button"
                         key={mention.id}
                         onClick={() => setSelectedMentionId(mention.id)}
-                        className="w-full text-left p-3 flex flex-col gap-1.5 transition cursor-pointer hover:bg-white/5"
+                        className="w-full text-left p-3 flex flex-col gap-1.5 transition cursor-pointer hover:bg-[var(--bg-elevated)]"
                         style={
                           isSelected
                             ? {
@@ -526,44 +552,44 @@ export function WaTagInboxView({
             {activeTab === 'proposals' && (
               <>
                 {pendingProposals.length === 0 ? (
-                  <div className="p-6 text-center text-xs text-[var(--text-muted)] space-y-1">
-                    <span className="text-2xl block">📅</span>
+                  <div className="p-6 text-center text-xs text-[var(--text-secondary)] space-y-1">
+                    <span className="text-2xl block" aria-hidden="true">📅</span>
                     <p>Semua usulan agenda kalender telah diproses.</p>
                   </div>
                 ) : (
                   pendingProposals.map((prop) => (
                     <div
                       key={prop.id}
-                      className="p-3 flex flex-col gap-2 bg-amber-500/5 border-l-3 border-amber-500"
+                      className="p-3 flex flex-col gap-2 bg-[var(--bg-elevated)] border-l-3 border-[var(--warning)]"
                     >
                       <div className="flex items-center justify-between">
-                        <span className="text-xs font-bold text-amber-300">
+                        <span className="text-xs font-bold text-[var(--warning)]">
                           {prop.proposed_event_title || 'Usulan Rapat / Agenda'}
                         </span>
-                        <span className="text-[10px] font-mono-num text-amber-200/60 font-semibold">
+                        <span className="text-[10px] font-mono-num text-[var(--text-secondary)] font-semibold">
                           {prop.group_name}
                         </span>
                       </div>
-                      <p className="text-xs text-slate-300 italic">
+                      <p className="text-xs text-[var(--text-primary)] italic">
                         "{prop.quoted_message}"
                       </p>
-                      <div className="text-[11px] font-mono-num text-amber-200">
+                      <div className="text-[11px] font-mono-num text-[var(--text-secondary)]">
                         ⏰ {prop.proposed_event_start ? new Date(prop.proposed_event_start).toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Asia/Jakarta' }) : '-'} WIB
                         {prop.proposed_event_location ? ` · 📍 ${prop.proposed_event_location}` : ''}
                       </div>
                       <div className="flex items-center gap-2 pt-1">
-                        <button
-                          onClick={() => onAcceptProposal?.(prop.id)}
-                          className="flex-1 py-1 rounded text-xs font-semibold bg-emerald-500 hover:bg-emerald-400 text-black transition cursor-pointer"
+                        <Control
+                          onClick={() => void runAction(() => onAcceptProposal?.(prop.id), 'Gagal menerima usulan agenda.')}
+                          className="ds-control--primary flex-1 text-xs font-semibold"
                         >
                           ✓ Terima
-                        </button>
-                        <button
-                          onClick={() => onDeclineProposal?.(prop.id)}
-                          className="px-3 py-1 rounded text-xs font-medium border border-white/10 hover:bg-white/10 transition cursor-pointer"
+                        </Control>
+                        <Control
+                          onClick={() => void runAction(() => onDeclineProposal?.(prop.id), 'Gagal menolak usulan agenda.')}
+                          className="ds-control--outline px-3 text-xs"
                         >
                           Tolak
-                        </button>
+                        </Control>
                       </div>
                     </div>
                   ))
@@ -607,8 +633,7 @@ export function WaTagInboxView({
                     href={`https://wa.me/${activeThread.chatJid.replace(/[^0-9]/g, '')}`}
                     target="_blank"
                     rel="noreferrer"
-                    className="px-2.5 py-1 rounded-lg text-xs font-medium border hover:bg-white/5 transition"
-                    style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}
+                    className="ds-control ds-control--outline text-xs"
                     title="Buka langsung di WhatsApp Web / App"
                   >
                     wa.me ↗
@@ -618,32 +643,32 @@ export function WaTagInboxView({
 
               {/* Event Proposal Banner (if this chat contains a pending event) */}
               {matchingProposal && (
-                <div className="p-3 m-3 rounded-xl border border-amber-500/40 bg-amber-500/10 flex flex-wrap items-center justify-between gap-2 shrink-0 animate-in fade-in">
+                <div className="p-3 m-3 rounded-xl border border-[var(--border-accent)] bg-[var(--accent-soft)] flex flex-wrap items-center justify-between gap-2 shrink-0">
                   <div className="space-y-0.5">
-                    <div className="text-xs font-bold text-amber-300 flex items-center gap-1.5">
+                    <div className="text-xs font-bold text-[var(--warning)] flex items-center gap-1.5">
                       <span>📅 Usulan Agenda Kalender Terdeteksi</span>
                     </div>
-                    <div className="text-xs text-amber-100 font-medium">
+                    <div className="text-xs text-[var(--text-primary)] font-medium">
                       "{matchingProposal.proposed_event_title || 'Agenda Baru'}"
                     </div>
-                    <div className="text-[11px] font-mono-num text-amber-200/80">
+                    <div className="text-[11px] font-mono-num text-[var(--text-secondary)]">
                       Waktu: {matchingProposal.proposed_event_start ? new Date(matchingProposal.proposed_event_start).toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Asia/Jakarta' }) : '-'} WIB
                       {matchingProposal.proposed_event_location ? ` · Ruang: ${matchingProposal.proposed_event_location}` : ''}
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
-                    <button
-                      onClick={() => onAcceptProposal?.(matchingProposal.id)}
-                      className="px-3 py-1.5 rounded-lg text-xs font-bold bg-emerald-500 hover:bg-emerald-400 text-black shadow-sm transition cursor-pointer"
+                    <Control
+                      onClick={() => void runAction(() => onAcceptProposal?.(matchingProposal.id), 'Gagal menerima usulan agenda.')}
+                      className="ds-control--primary text-xs font-bold"
                     >
                       ✓ Terima & Masukkan ke Kalender
-                    </button>
-                    <button
-                      onClick={() => onDeclineProposal?.(matchingProposal.id)}
-                      className="px-2.5 py-1.5 rounded-lg text-xs font-medium border border-white/20 hover:bg-white/10 transition cursor-pointer"
+                    </Control>
+                    <Control
+                      onClick={() => void runAction(() => onDeclineProposal?.(matchingProposal.id), 'Gagal menolak usulan agenda.')}
+                      className="ds-control--outline text-xs"
                     >
                       Tolak
-                    </button>
+                    </Control>
                   </div>
                 </div>
               )}
@@ -651,10 +676,10 @@ export function WaTagInboxView({
               {/* Messages Stream */}
               <div className="flex-1 overflow-y-auto themed-scroll p-4 space-y-3">
                 {activeThread.messages.length === 0 ? (
-                  <div className="h-full flex flex-col items-center justify-center text-center p-6 text-[var(--text-muted)] space-y-2">
-                    <span className="text-3xl">💬</span>
-                    <p className="text-xs font-medium">Belum ada riwayat pesan langsung di thread ini.</p>
-                    <p className="text-[11px] opacity-70 max-w-xs">
+                  <div className="h-full flex flex-col items-center justify-center text-center p-6 text-[var(--text-secondary)] space-y-2">
+                    <MessageCircle className="size-8 text-[var(--text-secondary)]" aria-hidden="true" />
+                    <p className="text-xs font-medium text-[var(--text-primary)]">Belum ada riwayat pesan langsung di thread ini.</p>
+                    <p className="text-[11px] text-[var(--text-muted)] max-w-xs">
                       Pesan baru yang dikirim atau diterima melalui WhatsApp akan otomatis tampil di sini secara real-time.
                     </p>
                   </div>
@@ -664,10 +689,10 @@ export function WaTagInboxView({
                     return (
                       <div
                         key={msg.id}
-                        className={`flex flex-col ${isMe ? 'items-end' : 'items-start'} animate-in fade-in`}
+                        className={`flex flex-col ${isMe ? 'items-end' : 'items-start'}`}
                       >
                         <div className="text-[10px] font-mono-num text-[var(--text-muted)] px-1 mb-0.5">
-                          {isMe ? 'Anda (Arthur)' : msg.senderName} · {msg.timestamp}
+                          {isMe ? 'Anda' : msg.senderName} · {msg.timestamp}
                         </div>
                         <div
                           className="max-w-[85%] md:max-w-[70%] p-3 rounded-2xl text-xs leading-relaxed break-words shadow-sm"
@@ -696,11 +721,12 @@ export function WaTagInboxView({
 
               {/* Message Composer Bar */}
               <form
-                onSubmit={handleSendMessage}
+                onSubmit={(e) => void handleSendMessage(e)}
                 className="p-3 border-t flex items-center gap-2 shrink-0 backdrop-blur-md"
                 style={{ background: 'var(--bg-card)', borderColor: 'var(--border-subtle)' }}
               >
                 <input
+                  aria-label={`Pesan WhatsApp ke ${activeThread.name}`}
                   value={replyText}
                   onChange={(e) => setReplyText(e.target.value)}
                   placeholder={`Ketik pesan WhatsApp ke ${activeThread.name}...`}
@@ -712,18 +738,14 @@ export function WaTagInboxView({
                     color: 'var(--text-primary)',
                   }}
                 />
-                <button
+                <Control
                   type="submit"
                   disabled={isSending || !replyText.trim()}
-                  className="px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-1.5 shadow-sm disabled:opacity-40"
-                  style={{
-                    background: 'var(--accent)',
-                    color: 'var(--accent-fg)',
-                  }}
+                  className="ds-control--primary text-xs font-bold"
                 >
                   <span>{isSending ? '⏳' : 'Kirim'}</span>
                   <span>↗</span>
-                </button>
+                </Control>
               </form>
             </>
           ) : activeTab === 'mentions' && activeMention ? (
@@ -739,15 +761,15 @@ export function WaTagInboxView({
                   </p>
                 </div>
                 <span
-                  className="px-2.5 py-1 rounded-full text-xs font-semibold"
-                  style={getTopicBadge(activeMention.topic_category)}
+                  className="px-2.5 py-1 rounded-full text-xs font-semibold border"
+                  style={{ background: getTopicBadge(activeMention.topic_category).bg, color: getTopicBadge(activeMention.topic_category).text, borderColor: getTopicBadge(activeMention.topic_category).border }}
                 >
                   {getTopicBadge(activeMention.topic_category).label}
                 </span>
               </div>
 
               {/* Quoted Message Card */}
-              <div className="p-4 rounded-xl border border-white/10 bg-white/5 space-y-2">
+              <div className="p-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] space-y-2">
                 <div className="text-xs text-[var(--text-muted)] font-mono-num uppercase">Kutipan Pesan:</div>
                 <p className="text-sm leading-relaxed text-[var(--text-primary)] whitespace-pre-wrap font-sans">
                   "{activeMention.quoted_message}"
@@ -761,34 +783,37 @@ export function WaTagInboxView({
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                   <button
-                    onClick={() => onCreateTaskFromMention(activeMention)}
-                    className="p-3 rounded-xl border text-left hover:border-emerald-500/50 transition cursor-pointer bg-black/20"
+                    type="button"
+                    onClick={() => void runAction(() => onCreateTaskFromMention(activeMention), 'Gagal membuat tugas dari mention.')}
+                    className="p-3 rounded-xl border text-left hover:border-[var(--border-accent)] transition cursor-pointer bg-[var(--bg-card)]"
                     style={{ borderColor: 'var(--border-subtle)' }}
                   >
-                    <div className="text-sm">🗂️ Buat Tugas ClickUp</div>
-                    <div className="text-[11px] text-[var(--text-muted)] mt-1">
+                    <div className="text-sm text-[var(--text-primary)]">🗂️ Buat Tugas ClickUp</div>
+                    <div className="text-[11px] text-[var(--text-secondary)] mt-1">
                       Jadikan tugas bertenggat di list aktif
                     </div>
                   </button>
 
                   <button
-                    onClick={() => onCreateCalendarEventFromMention(activeMention)}
-                    className="p-3 rounded-xl border text-left hover:border-cyan-500/50 transition cursor-pointer bg-black/20"
+                    type="button"
+                    onClick={() => void runAction(() => onCreateCalendarEventFromMention(activeMention), 'Gagal membuat agenda kalender.')}
+                    className="p-3 rounded-xl border text-left hover:border-[var(--border-accent)] transition cursor-pointer bg-[var(--bg-card)]"
                     style={{ borderColor: 'var(--border-subtle)' }}
                   >
-                    <div className="text-sm">📅 Masukkan Kalender</div>
-                    <div className="text-[11px] text-[var(--text-muted)] mt-1">
+                    <div className="text-sm text-[var(--text-primary)]">📅 Masukkan Kalender</div>
+                    <div className="text-[11px] text-[var(--text-secondary)] mt-1">
                       Jadwalkan agenda di kalender Llamrei
                     </div>
                   </button>
 
                   <button
+                    type="button"
                     onClick={() => onScheduleReplyForMention(activeMention)}
-                    className="p-3 rounded-xl border text-left hover:border-purple-500/50 transition cursor-pointer bg-black/20"
+                    className="p-3 rounded-xl border text-left hover:border-[var(--border-accent)] transition cursor-pointer bg-[var(--bg-card)]"
                     style={{ borderColor: 'var(--border-subtle)' }}
                   >
-                    <div className="text-sm">⏱️ Jadwalkan Balasan</div>
-                    <div className="text-[11px] text-[var(--text-muted)] mt-1">
+                    <div className="text-sm text-[var(--text-primary)]">⏱️ Jadwalkan Balasan</div>
+                    <div className="text-[11px] text-[var(--text-secondary)] mt-1">
                       Llamrei susun draf balasan terjadwal
                     </div>
                   </button>
@@ -799,31 +824,31 @@ export function WaTagInboxView({
               <div className="pt-3 border-t flex items-center justify-between" style={{ borderColor: 'var(--border-subtle)' }}>
                 <span className="text-xs text-[var(--text-muted)]">Status Tanggapan:</span>
                 <div className="flex items-center gap-1.5">
-                  <button
-                    onClick={() => onUpdateMentionStatus(activeMention.id, 'replied')}
-                    className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 hover:bg-emerald-500/30 transition cursor-pointer"
+                  <Control
+                    onClick={() => void runAction(() => onUpdateMentionStatus(activeMention.id, 'replied'), 'Gagal memperbarui status mention.')}
+                    className="ds-control--primary text-xs font-semibold"
                   >
                     ✓ Tandai Sudah Ditanggapi
-                  </button>
-                  <button
-                    onClick={() => onUpdateMentionStatus(activeMention.id, 'ignored')}
-                    className="px-3 py-1.5 rounded-lg text-xs font-medium border border-white/10 hover:bg-white/10 transition cursor-pointer"
+                  </Control>
+                  <Control
+                    onClick={() => void runAction(() => onUpdateMentionStatus(activeMention.id, 'ignored'), 'Gagal memperbarui status mention.')}
+                    className="ds-control--outline text-xs"
                   >
                     Abaikan
-                  </button>
+                  </Control>
                 </div>
               </div>
             </div>
           ) : (
             /* Empty State */
-            <div className="flex-1 flex flex-col items-center justify-center p-8 text-center text-[var(--text-muted)] space-y-3">
-              <div className="w-16 h-16 rounded-2xl flex items-center justify-center text-3xl bg-white/5 border border-white/10">
-                💬
+            <div className="flex-1 flex flex-col items-center justify-center p-8 text-center text-[var(--text-secondary)] space-y-3">
+              <div className="w-16 h-16 rounded-2xl flex items-center justify-center bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--accent)]">
+                <MessageCircle className="size-7" aria-hidden="true" />
               </div>
               <h3 className="text-base font-bold text-[var(--text-primary)]">
                 Pilih Obrolan atau Mention WhatsApp
               </h3>
-              <p className="text-xs max-w-sm">
+              <p className="text-xs max-w-sm text-[var(--text-secondary)]">
                 Pilih obrolan aktif dari panel sebelah kiri untuk membaca riwayat, melihat usulan agenda, dan membalas langsung secara real-time.
               </p>
             </div>
@@ -831,55 +856,60 @@ export function WaTagInboxView({
         </div>
       </div>
 
-      {/* IMPORT CHAT ARCHIVE MODAL (Collapsible overlay) */}
+      {/* IMPORT CHAT ARCHIVE MODAL */}
       {showImportModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs p-4 animate-in fade-in">
-          <div
-            className="w-full max-w-lg rounded-2xl border p-5 space-y-4 shadow-2xl"
-            style={{ background: 'var(--bg-panel)', borderColor: 'var(--border-subtle)' }}
-          >
+        <DialogPanel
+          label="Impor Riwayat Ekspor WhatsApp"
+          className="workspace-form-dialog max-w-lg"
+          onClose={() => {
+            setShowImportModal(false);
+            setErrorMsg(null);
+          }}
+        >
+          <div className="p-5 space-y-4">
             <div className="flex items-center justify-between pb-3 border-b" style={{ borderColor: 'var(--border-subtle)' }}>
               <div className="flex items-center gap-2">
-                <span className="text-lg">📥</span>
+                <Upload className="size-4 text-[var(--accent)]" aria-hidden="true" />
                 <h3 className="text-sm font-bold text-[var(--text-primary)]">Impor Riwayat Ekspor WhatsApp (.txt / .zip)</h3>
               </div>
-              <button
-                onClick={() => setShowImportModal(false)}
-                className="text-white/50 hover:text-white p-1 text-sm cursor-pointer"
+              <Control
+                aria-label="Tutup dialog impor"
+                onClick={() => {
+                  setShowImportModal(false);
+                  setErrorMsg(null);
+                }}
               >
-                ✕
-              </button>
+                <X aria-hidden="true" />
+              </Control>
             </div>
 
-            <form onSubmit={handleImportSubmit} className="space-y-3">
+            <form onSubmit={(e) => void handleImportSubmit(e)} className="space-y-3">
               <div>
-                <label className="text-xs font-mono-num text-[var(--text-muted)] block mb-1">
+                <label className="text-xs font-mono-num text-[var(--text-secondary)] block mb-1">
                   Nama Grup / Obrolan:
                 </label>
                 <input
                   value={groupName}
                   onChange={(e) => setGroupName(e.target.value)}
                   placeholder="Contoh: Grup Skripsi & BEM FEB"
-                  className="w-full px-3 py-1.5 rounded-lg text-xs border outline-none"
-                  style={{ background: 'var(--bg-void)', borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' }}
+                  className="ds-field text-xs"
                 />
               </div>
 
               <div>
-                <label className="text-xs font-mono-num text-[var(--text-muted)] block mb-1">
-                  Alias Panggilan Arthur (pisahkan koma):
+                <label className="text-xs font-mono-num text-[var(--text-secondary)] block mb-1">
+                  Alias / Kata Kunci Mention (pisahkan koma):
                 </label>
                 <input
                   value={aliasesText}
                   onChange={(e) => setAliasesText(e.target.value)}
-                  placeholder="Arthur, @Arthur, Reezan, 312023002"
-                  className="w-full px-3 py-1.5 rounded-lg text-xs border outline-none"
-                  style={{ background: 'var(--bg-void)', borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' }}
+                  placeholder="Saya, @me, NamaPanggilan"
+                  className="ds-field text-xs"
                 />
               </div>
 
               <div>
-                <label className="text-xs font-mono-num text-[var(--text-muted)] block mb-1">
+                <label className="text-xs font-mono-num text-[var(--text-secondary)] block mb-1">
                   Tempel Teks Ekspor WhatsApp (.txt):
                 </label>
                 <textarea
@@ -887,43 +917,42 @@ export function WaTagInboxView({
                   onChange={(e) => setPasteText(e.target.value)}
                   rows={4}
                   placeholder="Tempel beberapa baris atau seluruh teks hasil ekspor chat WhatsApp di sini..."
-                  className="w-full px-3 py-2 rounded-lg text-xs border outline-none font-mono-num"
-                  style={{ background: 'var(--bg-void)', borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' }}
+                  className="ds-field text-xs font-mono-num"
                 />
               </div>
 
               {importResult && (
-                <div className="p-2.5 rounded-lg text-xs font-mono-num bg-emerald-500/10 text-emerald-300 border border-emerald-500/30">
+                <div className="ds-note text-xs font-mono-num text-[var(--success)]" role="status">
                   {importResult}
                 </div>
               )}
               {errorMsg && (
-                <div className="p-2.5 rounded-lg text-xs font-mono-num bg-rose-500/10 text-rose-300 border border-rose-500/30">
+                <div className="ds-note text-xs font-mono-num text-[var(--danger)]" role="alert">
                   {errorMsg}
                 </div>
               )}
 
               <div className="flex items-center justify-end gap-2 pt-2 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
-                <button
-                  type="button"
-                  onClick={() => setShowImportModal(false)}
-                  className="px-3 py-1.5 rounded-lg text-xs font-medium border hover:bg-white/5 cursor-pointer"
-                  style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}
+                <Control
+                  onClick={() => {
+                    setShowImportModal(false);
+                    setErrorMsg(null);
+                  }}
+                  className="ds-control--outline text-xs"
                 >
                   Batal
-                </button>
-                <button
+                </Control>
+                <Control
                   type="submit"
                   disabled={!pasteText.trim()}
-                  className="px-4 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer disabled:opacity-40"
-                  style={{ background: 'var(--accent)', color: 'var(--accent-fg)' }}
+                  className="ds-control--primary text-xs font-bold"
                 >
                   Urai & Simpan ke Inbox
-                </button>
+                </Control>
               </div>
             </form>
           </div>
-        </div>
+        </DialogPanel>
       )}
     </div>
   );

@@ -1,16 +1,16 @@
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
 import { AI_PROVIDER_IDS, type AiProviderId, type ModelProvider, type ProviderAttempt, type ProviderOutcome, type RouteDecision } from '../../shared/ai-protocol.ts';
+import { isAntigravityCliAvailable, resolveAgyAgentName, runAntigravityCli } from '../ai/antigravity-cli.ts';
 import { callOpenAiCompatibleProvider, ModelTransportError, type CompatibleProvider } from '../ai/openai-compatible.ts';
+import { isOpenCodeCliAvailable, normalizeOpenCodeModelId, runOpenCodeCli } from '../ai/opencode-cli.ts';
 import { ProviderCircuitBreaker } from '../ai/provider-health.ts';
 import { recordProviderAttempt } from '../ai/provider-metrics.ts';
-import type { AiInvocationOptions, ModelUsage, UnifiedMessage, UnifiedModelResult, UnifiedToolDef } from '../ai/provider-types.ts';
+import type { AiInvocationOptions, CliRunnerResult, ModelUsage, UnifiedMessage, UnifiedModelResult, UnifiedToolDef } from '../ai/provider-types.ts';
 import { getDb, todayWibIsoDate } from '../db/connection.ts';
 import { getSecret } from './secret.service.ts';
 
-const execFileAsync = promisify(execFile);
 export type { AiProviderId, ProviderAttempt } from '../../shared/ai-protocol.ts';
 export type { AiInvocationOptions, UnifiedMessage, UnifiedModelResult, UnifiedToolCall, UnifiedToolDef } from '../ai/provider-types.ts';
+export { isOpenCodeCliAvailable };
 
 export interface AiModelOption {
   id: string;
@@ -55,6 +55,13 @@ const CURATED_GEMINI_MODELS: AiModelOption[] = [
   { id: 'gemini-2.5-pro', name: 'Gemini 2.5 Pro', provider: 'gemini', isFree: false, supportsTools: true, note: 'Penalaran kompleks (berbayar)' },
 ];
 
+const CURATED_ANTIGRAVITY_AGENTS: AiModelOption[] = [
+  { id: 'llamrei', name: 'Llamrei (Personal Command & Gatekeeper)', provider: 'antigravity_cli', isFree: true, supportsTools: true, note: 'Antigravity CLI · arthur-hq' },
+  { id: 'researcher', name: 'Researcher (Lead Systems Coder & Scout)', provider: 'antigravity_cli', isFree: true, supportsTools: true, note: 'Antigravity CLI · arthur-hq' },
+  { id: 'skripsi-specialist', name: 'Skripsi Specialist (FEB UKRIDA)', provider: 'antigravity_cli', isFree: true, supportsTools: true, note: 'Antigravity CLI · arthur-hq' },
+  { id: 'independent-auditor', name: 'Independent Auditor', provider: 'antigravity_cli', isFree: true, supportsTools: true, note: 'Antigravity CLI · arthur-hq' },
+];
+
 const CURATED_OLLAMA_MODELS: AiModelOption[] = [
   { id: 'qwen2.5:7b', name: 'Qwen 2.5 7B (Ollama Lokal)', provider: 'ollama', isFree: true, supportsTools: true, note: '100% offline & privat' },
   { id: 'llama3.1:8b', name: 'Llama 3.1 8B (Ollama Lokal)', provider: 'ollama', isFree: true, supportsTools: true, note: '100% offline & privat' },
@@ -85,6 +92,7 @@ function readTextSetting(key: string, fallback: string): string {
 export function getAiSettingsSnapshot(): {
   provider: AiProviderId;
   assistantPersona: 'jarvis' | 'llamrei';
+  antigravityAgent: string;
   opencodeModel: string;
   openrouterModel: string;
   groqModel: string;
@@ -94,6 +102,8 @@ export function getAiSettingsSnapshot(): {
   paidBillingVerified: boolean;
   allowCloudChatContext: boolean;
   allowCliFallback: boolean;
+  allowAntigravityCliFallback: boolean;
+  autoExecuteLocalActions: boolean;
   fallbackChain: ModelProvider[];
 } {
   const rawProvider = readSetting<string>('ai_provider', 'auto');
@@ -119,6 +129,7 @@ export function getAiSettingsSnapshot(): {
   return {
     provider,
     assistantPersona,
+    antigravityAgent: resolveAgyAgentName(readTextSetting('antigravity_agent', 'llamrei')),
     opencodeModel: readTextSetting('opencode_model', 'big-pickle'),
     openrouterModel: readTextSetting('openrouter_model', 'meta-llama/llama-3.3-70b-instruct:free'),
     groqModel: readTextSetting('groq_model', 'llama-3.3-70b-versatile'),
@@ -128,6 +139,8 @@ export function getAiSettingsSnapshot(): {
     paidBillingVerified: readSetting<boolean>('paid_billing_verified', false) === true,
     allowCloudChatContext: readSetting<boolean>('ai_allow_cloud_chat_context', false) === true,
     allowCliFallback: Boolean(readSetting<boolean>('allow_opencode_cli_fallback', false)),
+    allowAntigravityCliFallback: Boolean(readSetting<boolean>('allow_antigravity_cli_fallback', false)),
+    autoExecuteLocalActions: readSetting<boolean>('ai_auto_execute_local_actions', false) === true,
     fallbackChain: fallbackChain.length > 0 ? [...new Set(fallbackChain)] : defaultChain,
   };
 }
@@ -249,19 +262,10 @@ export async function fetchLiveOllamaModels(
   return { models: CURATED_OLLAMA_MODELS, online: false };
 }
 
-export async function isOpenCodeCliAvailable(): Promise<boolean> {
-  if (process.env.LLAMREI_DISABLE_CLI_AI === '1') return false;
-  try {
-    await execFileAsync('opencode', ['--version'], { timeout: 2500 });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 export interface AiProviderCatalogSummary {
   activeProvider: AiProviderId;
   assistantPersona: 'jarvis' | 'llamrei';
+  antigravityCliAvailable: boolean;
   opencodeCliAvailable: boolean;
   providers: Array<{
     id: Exclude<AiProviderId, 'auto' | 'local'>;
@@ -280,24 +284,42 @@ export async function getAiProvidersCatalog(
   const cfg = getAiSettingsSnapshot();
   const openCodeConfigured = Boolean(getSecret('OPENCODE_API_KEY'));
   const openRouterConfigured = Boolean(getSecret('OPENROUTER_API_KEY'));
-  const [openCodeRes, openRouterModels, ollamaRes, cliAvail] = await Promise.all([
-    openCodeConfigured || forceRefresh ? fetchLiveOpenCodeFreeModels(forceRefresh, fetchImpl) : openCodeUnverified(),
+  const cliAvail = await isOpenCodeCliAvailable();
+  const [openCodeRes, openRouterModels, ollamaRes, agyAvail] = await Promise.all([
+    openCodeConfigured || cliAvail || forceRefresh ? fetchLiveOpenCodeFreeModels(forceRefresh, fetchImpl) : openCodeUnverified(),
     openRouterConfigured || forceRefresh ? fetchOpenRouterFreeModels(forceRefresh, fetchImpl) : [],
     fetchLiveOllamaModels(cfg.ollamaBaseUrl, forceRefresh, fetchImpl),
-    isOpenCodeCliAvailable(),
+    isAntigravityCliAvailable(),
   ]);
 
   const unverifiedPricing = (models: AiModelOption[]): AiModelOption[] =>
     models.map((model) => ({ ...model, isFree: false, note: 'Harga belum diverifikasi' }));
-  const cliModels = unverifiedPricing(openCodeRes.models).map(
-    (model): AiModelOption => ({ ...model, provider: 'opencode_cli' }),
-  );
+  const normalizedCliModel = normalizeOpenCodeModelId(cfg.opencodeModel);
+  const cliBaseModels = openCodeRes.liveFetched ? openCodeRes.models : unverifiedPricing(openCodeRes.models);
+  const cliModels = cliBaseModels.map((model): AiModelOption => ({
+    ...model,
+    provider: 'opencode_cli',
+  }));
+  const cliVerifiedFree =
+    cliAvail &&
+    openCodeRes.liveFetched &&
+    Boolean(normalizedCliModel && openCodeRes.models.some((model) => model.id === normalizedCliModel.bareId && model.isFree)) &&
+    !reportedCharge('opencode_cli', normalizedCliModel?.cliModel ?? cfg.opencodeModel);
 
   return {
     activeProvider: cfg.provider,
     assistantPersona: cfg.assistantPersona,
+    antigravityCliAvailable: agyAvail,
     opencodeCliAvailable: cliAvail,
     providers: [
+      {
+        id: 'antigravity_cli',
+        label: 'Antigravity CLI (agy)',
+        configured: agyAvail,
+        isFreePrimary: agyAvail && !reportedCharge('antigravity_cli', cfg.antigravityAgent),
+        selectedModel: cfg.antigravityAgent,
+        models: CURATED_ANTIGRAVITY_AGENTS,
+      },
       {
         id: 'opencode_zen',
         label: 'OpenCode Zen (Free Models API)',
@@ -308,10 +330,10 @@ export async function getAiProvidersCatalog(
       },
       {
         id: 'opencode_cli',
-        label: 'OpenCode CLI (Harga Belum Terverifikasi)',
+        label: cliVerifiedFree ? 'OpenCode CLI (Gratis Terverifikasi)' : 'OpenCode CLI (Verifikasi Harga Diperlukan)',
         configured: cliAvail,
-        isFreePrimary: false,
-        selectedModel: cfg.opencodeModel,
+        isFreePrimary: cliVerifiedFree,
+        selectedModel: normalizedCliModel?.bareId ?? cfg.opencodeModel,
         models: cliModels,
       },
       {
@@ -384,7 +406,7 @@ export function getAiBudgetSummary(): {
   };
 }
 
-function recordAiUsage(provider: CompatibleProvider, model: string, usage: ModelUsage): void {
+function recordAiUsage(provider: ModelProvider, model: string, usage: ModelUsage): void {
   getDb().prepare(
     `INSERT INTO ai_usage_ledger
        (id, provider, model, feature, prompt_tokens, completion_tokens, estimated_cost_usd, actual_cost_usd)
@@ -473,7 +495,7 @@ async function fetchOpenRouterFreeModels(
   }
 }
 
-function reportedCharge(provider: CompatibleProvider, model: string): boolean {
+function reportedCharge(provider: ModelProvider, model: string): boolean {
   return Boolean(getDb().prepare(
     'SELECT 1 FROM ai_usage_ledger WHERE provider = ? AND model = ? AND actual_cost_usd > 0 LIMIT 1',
   ).get(provider, model));
@@ -509,7 +531,7 @@ function isLoopbackModelEndpoint(endpoint: string): boolean {
   }
 }
 
-export function ollamaNativeEndpoint(baseUrl: string, path: 'tags' | 'embed' | 'show' | 'chat'): string | null {
+export function ollamaNativeEndpoint(baseUrl: string, path: 'tags' | 'embed'): string | null {
   if (!isLoopbackModelEndpoint(baseUrl)) return null;
   const url = new URL(baseUrl);
   url.pathname = `${url.pathname.replace(/\/$/, '').replace(/\/v1$/, '')}/api/${path}`;
@@ -557,6 +579,74 @@ async function getRouteModels(
   return local.online ? local.models : [];
 }
 
+async function executeCliRoute(params: {
+  provider: 'antigravity_cli' | 'opencode_cli';
+  modelLabel: string;
+  routeKey: string;
+  providerCircuit: ProviderCircuitBreaker;
+  options: AiInvocationOptions;
+  run: (signal: AbortSignal, trackDelta: (delta: string) => void) => Promise<CliRunnerResult>;
+  attempts: ProviderAttempt[];
+  report: (provider: ModelProvider, model: string, code: RouteDecision) => void;
+}): Promise<UnifiedModelResult | null> {
+  const { provider, modelLabel, routeKey, providerCircuit, options, run, attempts, report } = params;
+  const claim = providerCircuit.claim(routeKey);
+  if (!claim) {
+    report(provider, modelLabel, 'circuit_open');
+    return null;
+  }
+
+  const signal = timeoutSignal(55_000, options.signal);
+  const started = performance.now();
+  let firstTokenMs: number | null = null;
+  let completion: CliRunnerResult | undefined;
+  let outcome: ProviderOutcome;
+  let retryAfterMs: number | undefined;
+  try {
+    options.onStart?.(provider, modelLabel);
+    completion = await run(signal, (delta) => {
+      if (firstTokenMs === null && delta.trim()) firstTokenMs = Math.round(performance.now() - started);
+      options.onDelta?.(delta);
+    });
+    signal.throwIfAborted();
+    if (completion.costUsd && completion.costUsd > 0) {
+      throw new ModelTransportError('unexpected_cost');
+    }
+    outcome = completion.text || completion.toolCalls.length > 0 ? 'success' : 'empty_response';
+  } catch (error) {
+    outcome = transportOutcome(error, signal, options.signal);
+    if (error instanceof ModelTransportError) retryAfterMs = error.retryAfterMs;
+  }
+
+  const actualCostUsd = completion?.costUsd && completion.costUsd > 0
+    ? completion.costUsd
+    : outcome === 'unexpected_cost'
+      ? 0.01
+      : 0;
+  const usage: ModelUsage | undefined = completion
+    ? { promptTokens: completion.promptTokens, completionTokens: completion.completionTokens, actualCostUsd }
+    : outcome === 'unexpected_cost'
+      ? { promptTokens: 0, completionTokens: 0, actualCostUsd }
+      : undefined;
+  providerCircuit.finish(routeKey, claim, outcome, retryAfterMs);
+  recordProviderAttempt(provider, modelLabel, outcome, Math.round(performance.now() - started), firstTokenMs);
+  if (usage) recordAiUsage(provider, modelLabel, usage);
+  options.signal?.throwIfAborted();
+  report(provider, modelLabel, outcome);
+  if (outcome === 'success' && completion) {
+    return {
+      text: completion.text,
+      toolCalls: completion.toolCalls,
+      providerUsed: provider,
+      modelUsed: modelLabel,
+      isFreeTier: true,
+      attempts,
+      ...(usage ?? { promptTokens: 0, completionTokens: 0 }),
+    };
+  }
+  return null;
+}
+
 export async function invokeAiWithFallback(
   messages: UnifiedMessage[],
   tools: UnifiedToolDef[],
@@ -571,9 +661,16 @@ export async function invokeAiWithFallback(
   providerCircuits.set(fetchImpl, providerCircuit);
 
   const candidateOrder: ModelProvider[] = activeProvider === 'auto'
-    ? [...new Set<ModelProvider>([...cfg.fallbackChain, ...(cfg.allowCliFallback ? ['opencode_cli'] as const : [])])]
+    ? [
+        ...new Set<ModelProvider>([
+          ...(cfg.allowAntigravityCliFallback ? ['antigravity_cli'] as const : []),
+          ...cfg.fallbackChain,
+          ...(cfg.allowCliFallback ? ['opencode_cli'] as const : []),
+        ]),
+      ]
     : [activeProvider];
   const configuredModels: Record<ModelProvider, string> = {
+    antigravity_cli: cfg.antigravityAgent,
     opencode_zen: cfg.opencodeModel,
     opencode_cli: cfg.opencodeModel,
     openrouter: cfg.openrouterModel,
@@ -597,6 +694,107 @@ export async function invokeAiWithFallback(
       readSetting<unknown>('ai_allow_cloud_chat_context', false) === true;
     if (!permitsPrivateContext()) {
       report(provider, model, 'privacy');
+      continue;
+    }
+    if (provider === 'antigravity_cli') {
+      if (reportedCharge('antigravity_cli', model)) {
+        report(provider, model, 'unexpected_cost');
+        continue;
+      }
+      if (!options.cliRunner && !(await isAntigravityCliAvailable())) {
+        options.signal?.throwIfAborted();
+        report(provider, model, 'credentials');
+        continue;
+      }
+      options.signal?.throwIfAborted();
+      if (!permitsPrivateContext()) {
+        report(provider, model, 'privacy');
+        continue;
+      }
+
+      const runner = options.cliRunner ?? runAntigravityCli;
+      const result = await executeCliRoute({
+        provider: 'antigravity_cli',
+        modelLabel: model,
+        routeKey: JSON.stringify([provider, model, 'agy']),
+        providerCircuit,
+        options,
+        attempts,
+        report,
+        run: (signal, trackDelta) =>
+          runner({
+            agent: model,
+            messages,
+            tools,
+            sessionId: options.sessionId,
+            manageMirrorLifecycle: options.manageMirrorLifecycle,
+            signal,
+            onDelta: options.onDelta ? trackDelta : undefined,
+          }),
+      });
+      if (result) return result;
+      continue;
+    }
+    if (provider === 'opencode_cli') {
+      if (!cfg.allowCliFallback && !options.opencodeCliRunner) {
+        report(provider, model, 'unverified_price');
+        continue;
+      }
+      const normalized = normalizeOpenCodeModelId(model);
+      if (!normalized) {
+        report(provider, model, 'unverified_price');
+        continue;
+      }
+      if (reportedCharge('opencode_cli', normalized.cliModel) || reportedCharge('opencode_cli', normalized.bareId)) {
+        report(provider, normalized.cliModel, 'unexpected_cost');
+        continue;
+      }
+      if (!options.opencodeCliRunner && !(await isOpenCodeCliAvailable())) {
+        options.signal?.throwIfAborted();
+        report(provider, normalized.cliModel, 'credentials');
+        continue;
+      }
+      const catalogRes = await fetchLiveOpenCodeFreeModels(false, fetchImpl, options.signal);
+      options.signal?.throwIfAborted();
+      const modelInfo = catalogRes.liveFetched
+        ? catalogRes.models.find((item) => item.isFree && item.id === normalized.bareId)
+        : undefined;
+      if (!modelInfo) {
+        report(provider, normalized.cliModel, 'unverified_price');
+        continue;
+      }
+      if (!permitsPrivateContext()) {
+        report(provider, normalized.cliModel, 'privacy');
+        continue;
+      }
+      if (tools.length > 0 && modelInfo.supportsTools === false) {
+        report(provider, normalized.cliModel, 'unsupported_tool');
+        continue;
+      }
+
+      const runner = options.opencodeCliRunner ?? runOpenCodeCli;
+      const result = await executeCliRoute({
+        provider: 'opencode_cli',
+        modelLabel: normalized.cliModel,
+        routeKey: JSON.stringify(['opencode_cli', normalized.cliModel, 'cli']),
+        providerCircuit,
+        options,
+        attempts,
+        report,
+        run: (signal, trackDelta) =>
+          runner({
+            agent: cfg.antigravityAgent,
+            model: normalized.cliModel,
+            messages,
+            tools,
+            disableInternalCliTools: true,
+            sessionId: options.sessionId,
+            manageMirrorLifecycle: options.manageMirrorLifecycle,
+            signal,
+            onDelta: options.onDelta ? trackDelta : undefined,
+          }),
+      });
+      if (result) return result;
       continue;
     }
     if (!loopback && provider !== 'opencode_zen' && provider !== 'openrouter') {

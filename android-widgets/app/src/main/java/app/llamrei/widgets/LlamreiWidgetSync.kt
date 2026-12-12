@@ -17,36 +17,86 @@ import java.util.UUID
 
 /**
  * Dual-path sync client (LAN primary -> Tailscale Serve HTTPS fallback) with
- * thread-safe Offline Cache + Idempotent Outbox Queue (FR-63..68).
+ * thread-safe Offline Cache, Idempotent Outbox Queue, Revocation Detection, and Remote Acks (Phase 10).
  */
 object LlamreiWidgetSync {
     private const val PREFS = "llamrei_widget_prefs"
     private const val KEY_LAN_URL = "lan_url"
     private const val KEY_TAILSCALE_URL = "tailscale_url"
     private const val KEY_BEARER_TOKEN = "bearer_token"
+    private const val KEY_DEVICE_ID = "device_id"
+    private const val KEY_DEVICE_TOKEN = "device_token"
     private const val KEY_SNAPSHOT = "cached_snapshot"
     private const val KEY_KNOWN_ALARM_IDS = "known_alarm_ids"
     private const val KEY_OUTBOX = "offline_outbox"
-    private const val OUTBOX_BATCH_SIZE = 100
+    private const val KEY_LAST_SYNC_AT = "last_sync_at"
+    private const val KEY_LAST_SYNC_ERROR = "last_sync_error"
+    private const val KEY_DEVICE_REVOKED = "device_revoked"
     private val WIB_ZONE: ZoneId = ZoneId.of("Asia/Jakarta")
     private val WIB_HM: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm").withZone(WIB_ZONE)
 
+    private class DeviceAuthException(val statusCode: Int, message: String) : IllegalStateException(message)
+
+    data class SyncDiagnostics(
+        val lastSyncAt: String,
+        val lastError: String,
+        val deviceRevoked: Boolean,
+        val outboxCount: Int,
+        val exactAlarmAllowed: Boolean,
+    )
+
     @Synchronized
-    fun configureEndpoints(ctx: Context, lanUrl: String, tailscaleUrl: String, token: String) {
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .edit()
+    fun configureEndpoints(
+        ctx: Context,
+        lanUrl: String,
+        tailscaleUrl: String,
+        token: String,
+        deviceId: String = "",
+        deviceToken: String = "",
+    ) {
+        val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        prefs.edit()
             .putString(KEY_LAN_URL, lanUrl.trim().trimEnd('/'))
             .putString(KEY_TAILSCALE_URL, tailscaleUrl.trim().trimEnd('/'))
             .putString(KEY_BEARER_TOKEN, token.trim())
+            .putString(KEY_DEVICE_ID, deviceId.trim())
+            .putString(KEY_DEVICE_TOKEN, deviceToken.trim())
+            .putBoolean(KEY_DEVICE_REVOKED, false)
+            .putString(KEY_LAST_SYNC_ERROR, "")
             .apply()
     }
 
     fun getEndpoints(ctx: Context): Triple<String, String, String> {
         val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val lan = prefs.getString(KEY_LAN_URL, "http://192.168.100.151:5173") ?: "http://192.168.100.151:5173"
-        val ts = prefs.getString(KEY_TAILSCALE_URL, "http://100.114.87.2:5173") ?: "http://100.114.87.2:5173"
+        val lan = prefs.getString(KEY_LAN_URL, "") ?: ""
+        val ts = prefs.getString(KEY_TAILSCALE_URL, "") ?: ""
         val tok = prefs.getString(KEY_BEARER_TOKEN, "") ?: ""
         return Triple(lan, ts, tok)
+    }
+
+    fun getDeviceIdentity(ctx: Context): Pair<String, String> {
+        val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val deviceId = (prefs.getString(KEY_DEVICE_ID, "") ?: "").trim()
+        val deviceToken = (prefs.getString(KEY_DEVICE_TOKEN, "") ?: "").trim()
+        return deviceId to deviceToken
+    }
+
+    fun hasExactAlarmPermission(ctx: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true
+        val alarmMgr = ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        return alarmMgr.canScheduleExactAlarms()
+    }
+
+    fun getDiagnostics(ctx: Context): SyncDiagnostics {
+        val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val outbox = runCatching { JSONArray(prefs.getString(KEY_OUTBOX, "[]")) }.getOrDefault(JSONArray())
+        return SyncDiagnostics(
+            lastSyncAt = prefs.getString(KEY_LAST_SYNC_AT, "") ?: "",
+            lastError = prefs.getString(KEY_LAST_SYNC_ERROR, "") ?: "",
+            deviceRevoked = prefs.getBoolean(KEY_DEVICE_REVOKED, false),
+            outboxCount = outbox.length(),
+            exactAlarmAllowed = hasExactAlarmPermission(ctx),
+        )
     }
 
     fun formatIsoToWibHm(iso: String?): String {
@@ -68,10 +118,12 @@ object LlamreiWidgetSync {
         payload: JSONObject = JSONObject(),
     ) {
         val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val (configuredId, _) = getDeviceIdentity(ctx)
+        val effectiveDeviceId = configuredId.ifBlank { "android_widget" }
         val arr = runCatching { JSONArray(prefs.getString(KEY_OUTBOX, "[]")) }.getOrDefault(JSONArray())
         val item = JSONObject()
-            .put("mutationId", "and_${UUID.randomUUID()}")
-            .put("deviceId", Build.MODEL ?: "android_widget")
+            .put("mutationId", "and_${UUID.randomUUID().toString().take(10)}")
+            .put("deviceId", effectiveDeviceId)
             .put("actionType", actionType)
             .put("targetId", targetId)
             .put("payload", payload)
@@ -80,63 +132,52 @@ object LlamreiWidgetSync {
         prefs.edit().putString(KEY_OUTBOX, arr.toString()).apply()
     }
 
+    @Synchronized
     private fun readOutboxSnapshotIds(ctx: Context): Pair<JSONArray, Set<String>> {
         val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val arr = runCatching { JSONArray(prefs.getString(KEY_OUTBOX, "[]")) }.getOrDefault(JSONArray())
-        val batch = JSONArray()
         val ids = mutableSetOf<String>()
-        for (i in 0 until minOf(arr.length(), OUTBOX_BATCH_SIZE)) {
-            val item = arr.optJSONObject(i) ?: continue
-            val id = item.optString("mutationId")
-            if (id.isBlank()) continue
-            batch.put(item)
-            ids.add(id)
+        for (i in 0 until arr.length()) {
+            arr.optJSONObject(i)?.optString("mutationId")?.let { ids.add(it) }
         }
-        return batch to ids
-    }
-
-    private fun acknowledgedIds(response: JSONObject, sentIds: Set<String>): Set<String> {
-        val receipts = response.getJSONArray("acknowledgements")
-        val confirmed = mutableSetOf<String>()
-        for (i in 0 until receipts.length()) {
-            val receipt = receipts.optJSONObject(i) ?: continue
-            val id = receipt.optString("mutationId")
-            val status = receipt.optString("status")
-            if (id in sentIds && (status == "applied" || status == "duplicate")) confirmed.add(id)
-        }
-        return confirmed
+        return arr to ids
     }
 
     @Synchronized
-    private fun storeSyncResult(ctx: Context, snapshot: JSONObject, ackedIds: Set<String>): JSONObject {
+    private fun removeAckedOutboxMutations(ctx: Context, ackedIds: Set<String>) {
+        if (ackedIds.isEmpty()) return
         val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val currentSnapshot = getCachedSnapshot(ctx)
-        val currentTime = runCatching { Instant.parse(currentSnapshot?.optString("generatedAt").orEmpty()) }.getOrNull()
-        val receivedTime = Instant.parse(snapshot.getString("generatedAt"))
-        val latest = if (currentSnapshot != null && currentTime != null && currentTime.isAfter(receivedTime)) currentSnapshot else snapshot
-        val editor = prefs.edit().putString(KEY_SNAPSHOT, latest.toString())
-        if (ackedIds.isNotEmpty()) {
-            val current = JSONArray(prefs.getString(KEY_OUTBOX, "[]"))
-            val remaining = JSONArray()
-            for (i in 0 until current.length()) {
-                val item = current.opt(i)
-                if (item !is JSONObject || item.optString("mutationId") !in ackedIds) remaining.put(item)
+        val current = runCatching { JSONArray(prefs.getString(KEY_OUTBOX, "[]")) }.getOrDefault(JSONArray())
+        val remaining = JSONArray()
+        for (i in 0 until current.length()) {
+            val obj = current.optJSONObject(i) ?: continue
+            if (obj.optString("mutationId") !in ackedIds) {
+                remaining.put(obj)
             }
-            editor.putString(KEY_OUTBOX, remaining.toString())
         }
-        editor.apply()
-        scheduleExactAlarmsFromSnapshot(ctx, latest)
-        return latest
+        prefs.edit().putString(KEY_OUTBOX, remaining.toString()).apply()
     }
 
-    private fun httpJson(url: String, method: String, token: String, body: String? = null): JSONObject {
+    private fun httpJson(
+        url: String,
+        method: String,
+        token: String,
+        deviceId: String,
+        deviceToken: String,
+        body: String? = null,
+    ): JSONObject {
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = method
-            instanceFollowRedirects = false
             connectTimeout = 2500
             readTimeout = 4000
             if (token.isNotBlank()) {
                 setRequestProperty("Authorization", "Bearer $token")
+            }
+            if (deviceId.isNotBlank()) {
+                setRequestProperty("X-Llamrei-Device-Id", deviceId)
+            }
+            if (deviceToken.isNotBlank()) {
+                setRequestProperty("X-Llamrei-Device-Token", deviceToken)
             }
             if (body != null) {
                 doOutput = true
@@ -144,32 +185,119 @@ object LlamreiWidgetSync {
             }
         }
         try {
-            if (body != null) conn.outputStream.use { it.write(body.toByteArray()) }
+            if (body != null) {
+                conn.outputStream.use { it.write(body.toByteArray()) }
+            }
             val code = conn.responseCode
-            if (code !in 200..299) throw IllegalStateException("HTTP $code")
-            return conn.inputStream.bufferedReader().use { JSONObject(it.readText()) }
+            if (code == 401 || code == 403) {
+                throw DeviceAuthException(code, "Akses perangkat ditolak/dicabut (HTTP $code)")
+            }
+            if (code !in 200..299) {
+                throw IllegalStateException("HTTP $code from $url")
+            }
+            return JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
         } finally {
             conn.disconnect()
         }
     }
 
-    fun syncWithServer(ctx: Context): JSONObject? {
+    fun sendRemoteAcknowledgement(
+        ctx: Context,
+        eventKind: String,
+        targetId: String,
+        outcome: String,
+        detail: String = "",
+    ): Boolean {
         val (lanUrl, tsUrl, token) = getEndpoints(ctx)
         val candidateUrls = listOf(lanUrl, tsUrl).filter { it.isNotBlank() }
-        val (outbox, sentIds) = readOutboxSnapshotIds(ctx)
+        if (candidateUrls.isEmpty()) return false
+        val (deviceId, deviceToken) = getDeviceIdentity(ctx)
+        if (deviceId.isBlank() || deviceToken.isBlank()) return false
+        val body = JSONObject()
+            .put("deviceId", deviceId)
+            .put("eventKind", eventKind)
+            .put("targetId", targetId)
+            .put("outcome", outcome)
+            .put("detail", detail)
+            .toString()
 
         for (baseUrl in candidateUrls) {
-            val result = runCatching {
-                if (outbox.length() > 0) {
-                    val reqBody = JSONObject().put("mutations", outbox).put("acknowledgementMode", "per_item").toString()
-                    val res = httpJson("$baseUrl/api/mobile-widget/reconcile", "POST", token, reqBody)
-                    storeSyncResult(ctx, res.getJSONObject("snapshot"), acknowledgedIds(res, sentIds))
-                } else {
-                    storeSyncResult(ctx, httpJson("$baseUrl/api/mobile-widget/snapshot", "GET", token), emptySet())
+            val ok = runCatching {
+                httpJson("$baseUrl/api/mobile-widget/ack", "POST", token, deviceId, deviceToken, body)
+                true
+            }.onFailure { err ->
+                if (err is DeviceAuthException) {
+                    ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                        .edit()
+                        .putBoolean(KEY_DEVICE_REVOKED, true)
+                        .putString(KEY_LAST_SYNC_ERROR, err.message)
+                        .apply()
                 }
-            }.getOrNull()
+            }.getOrDefault(false)
+            if (ok) return true
+        }
+        return false
+    }
 
-            if (result != null) return result
+    fun syncWithServer(ctx: Context): JSONObject? {
+        val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val (lanUrl, tsUrl, token) = getEndpoints(ctx)
+        val candidateUrls = listOf(lanUrl, tsUrl).filter { it.isNotBlank() }
+        if (candidateUrls.isEmpty()) {
+            prefs.edit().putString(KEY_LAST_SYNC_ERROR, "Endpoint server belum dikonfigurasi").apply()
+            return getCachedSnapshot(ctx)
+        }
+        val (deviceId, deviceToken) = getDeviceIdentity(ctx)
+        if (deviceId.isBlank() || deviceToken.isBlank()) {
+            prefs.edit().putString(KEY_LAST_SYNC_ERROR, "Perangkat belum dipasangkan (Device ID & Token wajib diisi)").apply()
+            return getCachedSnapshot(ctx)
+        }
+        val (outbox, sentIds) = readOutboxSnapshotIds(ctx)
+        val outboundMutations = if (deviceId.isNotBlank()) {
+            JSONArray().apply {
+                for (i in 0 until outbox.length()) {
+                    val item = outbox.optJSONObject(i) ?: continue
+                    val copy = JSONObject(item.toString())
+                    if (copy.optString("deviceId").isBlank() || copy.optString("deviceId") == "android_widget") {
+                        copy.put("deviceId", deviceId)
+                    }
+                    put(copy)
+                }
+            }
+        } else {
+            outbox
+        }
+
+        for (baseUrl in candidateUrls) {
+            try {
+                val snapshot: JSONObject = if (outboundMutations.length() > 0) {
+                    val reqBody = JSONObject().put("mutations", outboundMutations).toString()
+                    val res = httpJson("$baseUrl/api/mobile-widget/reconcile", "POST", token, deviceId, deviceToken, reqBody)
+                    removeAckedOutboxMutations(ctx, sentIds)
+                    res.getJSONObject("snapshot")
+                } else {
+                    httpJson("$baseUrl/api/mobile-widget/snapshot", "GET", token, deviceId, deviceToken)
+                }
+
+                synchronized(this) {
+                    prefs.edit()
+                        .putString(KEY_SNAPSHOT, snapshot.toString())
+                        .putString(KEY_LAST_SYNC_AT, Instant.now().toString())
+                        .putBoolean(KEY_DEVICE_REVOKED, false)
+                        .putString(KEY_LAST_SYNC_ERROR, "")
+                        .apply()
+                }
+                scheduleExactAlarmsFromSnapshot(ctx, snapshot)
+                return snapshot
+            } catch (authErr: DeviceAuthException) {
+                prefs.edit()
+                    .putBoolean(KEY_DEVICE_REVOKED, true)
+                    .putString(KEY_LAST_SYNC_ERROR, authErr.message)
+                    .apply()
+                return getCachedSnapshot(ctx)
+            } catch (err: Exception) {
+                prefs.edit().putString(KEY_LAST_SYNC_ERROR, err.message ?: "Offline").apply()
+            }
         }
         return getCachedSnapshot(ctx)
     }
@@ -225,7 +353,6 @@ object LlamreiWidgetSync {
             }
         }
 
-        // Cancel any previously armed alarm that was deleted on the server
         for (oldId in prevKnown - nextKnown) {
             val pi = PendingIntent.getBroadcast(
                 ctx,

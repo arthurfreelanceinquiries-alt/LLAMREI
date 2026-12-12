@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { apiRequest } from '../../lib/api-client';
 import { formatWibStamp } from '../../lib/calendar-time';
+import { Control } from '../ui/Control';
+import { DialogPanel } from '../ui/DialogPanel';
 import type { ComposioState, ComposioToolItem, ComposioToolkitItem } from '../../types/llamrei';
 
 interface Props {
@@ -101,20 +103,28 @@ export function IntegrationsHubView({ composio, onRefreshBootstrap, onOpenSettin
   };
 
   const handleDisconnect = async (connId: string) => {
-    await apiRequest(`/api/composio/connections/${encodeURIComponent(connId)}`, { method: 'DELETE' });
-    setStatusBanner('Koneksi aplikasi diputuskan.');
-    await onRefreshBootstrap();
+    try {
+      await apiRequest(`/api/composio/connections/${encodeURIComponent(connId)}`, { method: 'DELETE' });
+      setStatusBanner('Koneksi aplikasi diputuskan.');
+      await onRefreshBootstrap();
+    } catch (err) {
+      setStatusBanner((err as Error).message);
+    }
   };
 
   const handleToggleAgentExpose = async (slug: string) => {
     const current = new Set(composio.enabledToolkits);
     if (current.has(slug)) current.delete(slug);
     else current.add(slug);
-    await apiRequest('/api/composio/enabled-toolkits', {
-      method: 'PATCH',
-      body: { toolkits: [...current] },
-    });
-    await onRefreshBootstrap();
+    try {
+      await apiRequest('/api/composio/enabled-toolkits', {
+        method: 'PATCH',
+        body: { toolkits: [...current] },
+      });
+      await onRefreshBootstrap();
+    } catch (err) {
+      setStatusBanner((err as Error).message);
+    }
   };
 
   const handleInspectTools = async (slug: string) => {
@@ -126,8 +136,9 @@ export function IntegrationsHubView({ composio, onRefreshBootstrap, onOpenSettin
         `/api/composio/tools?toolkitSlug=${encodeURIComponent(slug)}&limit=15`,
       );
       setInspectedTools(res.tools);
-    } catch {
+    } catch (err) {
       setInspectedTools([]);
+      setExecResult(err instanceof Error ? err.message : 'Gagal memuat daftar tool toolkit.');
     } finally {
       setLoadingTools(false);
     }
@@ -166,21 +177,19 @@ export function IntegrationsHubView({ composio, onRefreshBootstrap, onOpenSettin
           </h1>
         </div>
         <div className="flex items-center gap-2">
-          <button
+          <Control
             onClick={() => void handleSync()}
             disabled={syncing || !composio.configured}
-            className="px-2.5 py-1 rounded text-xs font-mono-num border cursor-pointer disabled:opacity-50"
-            style={{ background: 'var(--bg-card)', borderColor: 'var(--border-subtle)', color: 'var(--accent)' }}
+            className="ds-control--outline font-mono-num text-[var(--accent)]"
           >
             {syncing ? 'Menyinkronkan...' : '↻ Sync Status'}
-          </button>
-          <button
+          </Control>
+          <Control
             onClick={onOpenSettings}
-            className="px-2.5 py-1 rounded text-xs font-mono-num font-bold cursor-pointer"
-            style={{ background: 'var(--accent)', color: 'var(--accent-fg)' }}
+            className="ds-control--primary font-mono-num font-bold"
           >
-            🔑 {composio.configured ? 'Atur Key Composio' : 'Pasang COMPOSIO_API_KEY'}
-          </button>
+            {composio.configured ? 'Atur Key Composio' : 'Pasang COMPOSIO_API_KEY'}
+          </Control>
         </div>
       </div>
 
@@ -188,14 +197,14 @@ export function IntegrationsHubView({ composio, onRefreshBootstrap, onOpenSettin
       {!composio.configured && (
         <div
           className="themed-card p-3 text-xs space-y-1.5 border"
-          style={{ borderColor: 'rgba(245, 158, 11, 0.45)', background: 'rgba(245, 158, 11, 0.08)' }}
+          style={{ borderColor: 'var(--border-accent)', background: 'var(--bg-elevated)' }}
         >
-          <div className="font-bold text-amber-300">
-            ⚡ Mode Katalog Siap Pakai — Pasang COMPOSIO_API_KEY (Gratis 100.000 tool call/bulan)
+          <div className="font-bold text-[var(--warning)]">
+            Mode Katalog Siap Pakai — Pasang COMPOSIO_API_KEY (Gratis 100.000 tool call/bulan)
           </div>
           <p style={{ color: 'var(--text-secondary)' }}>
             Daftar gratis di <strong>composio.dev</strong> (Hobby Tier $0/bulan), salin Project API Key, lalu masukkan ke{' '}
-            <strong>⚙️ Pengaturan → COMPOSIO_API_KEY</strong>. Setelah aktif, semua tombol Connect OAuth dan eksekusi 150+ aplikasi langsung berjalan dari Jarvis/Llamrei (tetap dilindungi <em>Approval Card</em> untuk aksi kirim/ubah).
+            <strong>Pengaturan → COMPOSIO_API_KEY</strong>. Setelah aktif, semua tombol Connect OAuth dan eksekusi 150+ aplikasi langsung berjalan dari Jarvis/Llamrei (tetap dilindungi <em>Approval Card</em> untuk aksi kirim/ubah).
           </p>
         </div>
       )}
@@ -224,10 +233,10 @@ export function IntegrationsHubView({ composio, onRefreshBootstrap, onOpenSettin
       <div className="themed-card p-3 space-y-2">
         <div className="flex items-center justify-between text-xs">
           <span className="font-mono-num font-bold" style={{ color: 'var(--text-secondary)' }}>
-            🔗 AKUN TERHUBUNG ({activeCount} aktif · {composio.connections.length} total · User ID: {composio.userId})
+            AKUN TERHUBUNG ({activeCount} aktif · {composio.connections.length} total · User ID: {composio.userId})
           </span>
           <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
-            {liveRemote ? '🟢 Katalog Live Composio' : '📦 Katalog Kurasi Utama'}
+            {liveRemote ? 'Katalog Live Composio' : 'Katalog Kurasi Utama'}
           </span>
         </div>
 
@@ -247,7 +256,7 @@ export function IntegrationsHubView({ composio, onRefreshBootstrap, onOpenSettin
                   <div className="font-semibold truncate">{conn.toolkit_name}</div>
                   <div className="font-mono-num text-[11px]" style={{ color: 'var(--text-muted)' }}>
                     {conn.toolkit_slug} ·{' '}
-                    <span style={{ color: conn.status === 'active' ? 'var(--accent)' : '#fbbf24' }}>
+                    <span style={{ color: conn.status === 'active' ? 'var(--accent)' : 'var(--warning)' }}>
                       {conn.status.toUpperCase()}
                     </span>
                   </div>
@@ -265,19 +274,18 @@ export function IntegrationsHubView({ composio, onRefreshBootstrap, onOpenSettin
                       OAuth ↗
                     </a>
                   )}
-                  <button
+                  <Control
                     onClick={() => void handleInspectTools(conn.toolkit_slug)}
-                    className="px-2 py-1 rounded text-[11px] font-mono-num border cursor-pointer"
-                    style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}
+                    className="ds-control--outline text-[11px] font-mono-num text-[var(--text-secondary)]"
                   >
                     Tools
-                  </button>
-                  <button
+                  </Control>
+                  <Control
                     onClick={() => void handleDisconnect(conn.id)}
-                    className="px-2 py-1 rounded text-[11px] font-mono-num bg-rose-500/15 text-rose-300 border border-rose-500/30 cursor-pointer"
+                    className="ds-control--outline text-[11px] font-mono-num text-[var(--danger)]"
                   >
                     Putus
-                  </button>
+                  </Control>
                 </div>
               </div>
             ))}
@@ -296,10 +304,11 @@ export function IntegrationsHubView({ composio, onRefreshBootstrap, onOpenSettin
         />
         <div className="flex flex-wrap gap-1">
           {CATEGORIES.map((c) => (
-            <button
+            <Control
               key={c.id}
+              aria-pressed={category === c.id}
               onClick={() => setCategory(c.id)}
-              className="px-2.5 py-1 rounded text-xs font-mono-num border cursor-pointer"
+              className="ds-control--outline font-mono-num"
               style={
                 category === c.id
                   ? { background: 'var(--accent-soft)', borderColor: 'var(--border-accent)', color: 'var(--accent)' }
@@ -307,7 +316,7 @@ export function IntegrationsHubView({ composio, onRefreshBootstrap, onOpenSettin
               }
             >
               {c.label}
-            </button>
+            </Control>
           ))}
         </div>
       </div>
@@ -324,18 +333,15 @@ export function IntegrationsHubView({ composio, onRefreshBootstrap, onOpenSettin
               <div className="space-y-1">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2 min-w-0">
-                    {tk.logo && <img src={tk.logo} alt={tk.name} className="w-5 h-5 rounded object-contain bg-white/10" />}
+                    {tk.logo && <img src={tk.logo} alt={tk.name} className="w-5 h-5 rounded object-contain bg-[var(--bg-elevated)]" />}
                     <span className="font-bold truncate">{tk.name}</span>
                   </div>
                   <span
-                    className="px-1.5 py-0.5 rounded font-mono-num text-[10px]"
+                    className="px-1.5 py-0.5 rounded font-mono-num text-[10px] border"
                     style={{
-                      background: isActive
-                        ? 'rgba(0, 217, 146, 0.15)'
-                        : isPending
-                          ? 'rgba(245, 158, 11, 0.15)'
-                          : 'rgba(255,255,255,0.06)',
-                      color: isActive ? '#00d992' : isPending ? '#fbbf24' : 'var(--text-muted)',
+                      background: 'var(--bg-elevated)',
+                      borderColor: isActive ? 'var(--border-accent)' : 'var(--border-subtle)',
+                      color: isActive ? 'var(--success)' : isPending ? 'var(--warning)' : 'var(--text-muted)',
                     }}
                   >
                     {isActive ? 'ACTIVE' : isPending ? 'PENDING OAUTH' : tk.category.toUpperCase()}
@@ -347,9 +353,10 @@ export function IntegrationsHubView({ composio, onRefreshBootstrap, onOpenSettin
               </div>
 
               <div className="flex items-center justify-between gap-1.5 pt-1 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
-                <button
+                <Control
+                  aria-pressed={enabledForAgent}
                   onClick={() => void handleToggleAgentExpose(tk.slug)}
-                  className="px-2 py-1 rounded text-[11px] font-mono-num border cursor-pointer"
+                  className="ds-control--outline text-[11px] font-mono-num"
                   style={
                     enabledForAgent
                       ? { background: 'var(--accent-soft)', borderColor: 'var(--border-accent)', color: 'var(--accent)' }
@@ -358,28 +365,23 @@ export function IntegrationsHubView({ composio, onRefreshBootstrap, onOpenSettin
                   title="Izinkan Jarvis/Llamrei melihat tool dari aplikasi ini"
                 >
                   {enabledForAgent ? '✓ Agen On' : 'Agen Off'}
-                </button>
+                </Control>
                 <div className="flex items-center gap-1">
                   {composio.configured && (
-                    <button
+                    <Control
                       onClick={() => void handleInspectTools(tk.slug)}
-                      className="px-2 py-1 rounded text-[11px] font-mono-num border cursor-pointer hover:bg-white/5"
-                      style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}
+                      className="ds-control--outline text-[11px] font-mono-num text-[var(--text-secondary)]"
                     >
                       Tools
-                    </button>
+                    </Control>
                   )}
-                  <button
+                  <Control
                     onClick={() => void handleConnect(tk.slug)}
                     disabled={busySlug === tk.slug}
-                    className="px-2.5 py-1 rounded text-[11px] font-mono-num font-bold cursor-pointer disabled:opacity-50"
-                    style={{
-                      background: isActive ? 'var(--bg-elevated)' : 'var(--accent)',
-                      color: isActive ? 'var(--text-primary)' : 'var(--accent-fg)',
-                    }}
+                    className={`text-[11px] font-mono-num font-bold ${isActive ? 'ds-control--outline' : 'ds-control--primary'}`}
                   >
                     {busySlug === tk.slug ? '...' : isActive ? 'Reconnect' : 'Connect'}
-                  </button>
+                  </Control>
                 </div>
               </div>
             </div>
@@ -389,16 +391,13 @@ export function IntegrationsHubView({ composio, onRefreshBootstrap, onOpenSettin
 
       {/* Tool Inspector Modal */}
       {inspectSlug && (
-        <div
-          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
-          onClick={() => setInspectSlug(null)}
+        <DialogPanel
+          label={`Inspeksi Tools ${inspectSlug}`}
+          className="workspace-settings-dialog max-w-2xl"
+          onClose={() => setInspectSlug(null)}
         >
-          <div
-            className="w-full max-w-2xl rounded-xl border p-4 space-y-3 max-h-[85vh] overflow-y-auto themed-scroll text-xs"
-            style={{ background: 'var(--bg-panel)', borderColor: 'var(--border-accent)' }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between border-b pb-2" style={{ borderColor: 'var(--border-subtle)' }}>
+          <div className="p-4 space-y-3 max-h-[85vh] overflow-y-auto themed-scroll text-xs">
+            <div className="flex items-center justify-between gap-2 border-b pb-2" style={{ borderColor: 'var(--border-subtle)' }}>
               <div>
                 <div className="font-mono-num font-bold" style={{ color: 'var(--accent)' }}>
                   INSPEKSI TOOLS COMPOSIO // {inspectSlug.toUpperCase()}
@@ -407,9 +406,9 @@ export function IntegrationsHubView({ composio, onRefreshBootstrap, onOpenSettin
                   Tool READ otomatis dipakai agen; tool WRITE/SEND wajib Approval Card.
                 </div>
               </div>
-              <button onClick={() => setInspectSlug(null)} className="px-2 py-1 rounded bg-white/5 cursor-pointer">
+              <Control onClick={() => setInspectSlug(null)} className="ds-control--outline">
                 Tutup
-              </button>
+              </Control>
             </div>
 
             <div className="space-y-1">
@@ -418,8 +417,7 @@ export function IntegrationsHubView({ composio, onRefreshBootstrap, onOpenSettin
                 rows={2}
                 value={execArgsJson}
                 onChange={(e) => setExecArgsJson(e.target.value)}
-                className="w-full p-2 rounded border font-mono-num outline-none"
-                style={{ background: 'var(--bg-void)', borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' }}
+                className="ds-field p-2 font-mono-num"
               />
             </div>
 
@@ -442,34 +440,33 @@ export function IntegrationsHubView({ composio, onRefreshBootstrap, onOpenSettin
                         {tool.slug}
                       </span>
                       <span
-                        className="px-1.5 py-0.5 rounded font-mono-num text-[10px]"
+                        className="px-1.5 py-0.5 rounded border font-mono-num text-[10px]"
                         style={{
-                          background: tool.readOnly ? 'rgba(0,217,146,0.12)' : 'rgba(245,158,11,0.15)',
-                          color: tool.readOnly ? '#00d992' : '#fbbf24',
+                          background: 'var(--bg-elevated)',
+                          borderColor: 'var(--border-subtle)',
+                          color: tool.readOnly ? 'var(--success)' : 'var(--warning)',
                         }}
                       >
                         {tool.readOnly ? 'AUTO READ' : 'APPROVAL WRITE'}
                       </span>
                     </div>
                     <p style={{ color: 'var(--text-secondary)' }}>{tool.description}</p>
-                    <div className="flex gap-2">
-                      <button
+                    <div className="flex flex-wrap gap-2">
+                      <Control
                         onClick={() => void handleExecuteTool(tool.slug)}
-                        className="px-2.5 py-1 rounded font-mono-num font-bold cursor-pointer"
-                        style={{ background: 'var(--accent)', color: 'var(--accent-fg)' }}
+                        className="ds-control--primary font-mono-num font-bold"
                       >
-                        ▶ Test Jalankan
-                      </button>
-                      <button
+                        Test Jalankan
+                      </Control>
+                      <Control
                         onClick={() => {
                           setInspectSlug(null);
                           onAskJarvis(`Gunakan ${inspectSlug} (${tool.slug}) untuk `);
                         }}
-                        className="px-2.5 py-1 rounded font-mono-num border cursor-pointer"
-                        style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}
+                        className="ds-control--outline font-mono-num text-[var(--text-secondary)]"
                       >
-                        ✨ Suruh Jarvis Pakai Tool Ini
-                      </button>
+                        Suruh Jarvis Pakai Tool Ini
+                      </Control>
                     </div>
                   </div>
                 ))}
@@ -485,14 +482,14 @@ export function IntegrationsHubView({ composio, onRefreshBootstrap, onOpenSettin
               </pre>
             )}
           </div>
-        </div>
+        </DialogPanel>
       )}
 
       {/* Recent Tool Logs */}
       {composio.recentLogs.length > 0 && (
         <div className="themed-card p-3 space-y-2 text-xs">
           <div className="font-mono-num font-bold" style={{ color: 'var(--text-secondary)' }}>
-            📜 LOG EKSEKUSI COMPOSIO TERBARU
+            LOG EKSEKUSI COMPOSIO TERBARU
           </div>
           <div className="space-y-1.5">
             {composio.recentLogs.slice(0, 8).map((log) => (
@@ -503,7 +500,7 @@ export function IntegrationsHubView({ composio, onRefreshBootstrap, onOpenSettin
               >
                 <div className="flex items-center justify-between font-mono-num">
                   <span style={{ color: 'var(--accent)' }}>{log.tool_slug}</span>
-                  <span style={{ color: log.status === 'success' ? '#00d992' : '#f87171' }}>
+                  <span style={{ color: log.status === 'success' ? 'var(--success)' : 'var(--danger)' }}>
                     {log.status.toUpperCase()} · {log.created_at}
                   </span>
                 </div>

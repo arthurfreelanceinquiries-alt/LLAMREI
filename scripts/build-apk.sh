@@ -76,8 +76,8 @@ if [ -f "${OUTPUT_APK}" ]; then
   echo "=========================================================="
   echo "Ukuran: $(du -h "${DOWNLOAD_DIR}/llamrei-widgets.apk" | cut -f1)"
   echo ""
-  echo "Buka tautan ini di browser HP Infinix Anda untuk download:"
-  echo "👉 http://100.114.87.2:5173/download/llamrei-widgets.apk"
+  echo "Buka tautan /download/llamrei-widgets.apk dari host Llamrei Anda (LAN :4321 atau Tailscale Serve HTTPS):"
+  echo "👉 http://127.0.0.1:4321/download/llamrei-widgets.apk"
   echo "=========================================================="
 else
   echo "❌ Gagal menemukan file APK hasil kompilasi."

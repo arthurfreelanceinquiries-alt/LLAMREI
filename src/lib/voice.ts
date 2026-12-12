@@ -1,145 +1,215 @@
-export type VoiceRoute = 'device' | 'browser';
-export type LocalDictationState = 'ready' | 'language_missing' | 'unsupported';
+// Phase 08 Voice Core: Interruptible TTS, STT latency telemetry, and bounded optional wake-phrase filter
 
 interface BrowserSpeechRecognition {
   lang: string;
-  continuous: boolean;
   interimResults: boolean;
   maxAlternatives: number;
-  processLocally?: boolean;
-  onstart: (() => void) | null;
   onresult: ((ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
   onerror: ((ev: { error: string }) => void) | null;
   onend: (() => void) | null;
   start: () => void;
-  abort: () => void;
+  stop: () => void;
 }
 
-interface RecognitionConstructor {
-  new (): BrowserSpeechRecognition;
-  available?: (options: { langs: string[]; processLocally: true }) => Promise<string>;
+export interface VoiceTelemetrySample {
+  direction: 'stt' | 'tts';
+  provider: string;
+  durationMs: number;
+  interrupted: boolean;
 }
 
-const language = 'id-ID';
-
-function recognitionConstructor(): RecognitionConstructor | undefined {
-  const browser = window as typeof window & { SpeechRecognition?: RecognitionConstructor; webkitSpeechRecognition?: RecognitionConstructor };
-  return browser.SpeechRecognition ?? browser.webkitSpeechRecognition;
-}
+let activeUtteranceId = 0;
+let activeSpeakStartedAt = 0;
+let activeTelemetryHook: ((sample: VoiceTelemetrySample) => void) | undefined;
+let activeSpeakingListener: ((speaking: boolean) => void) | undefined;
+let currentlySpeaking = false;
 
 export function isVoiceRecognitionSupported(): boolean {
-  return Boolean(recognitionConstructor());
+  const w = window as unknown as { SpeechRecognition?: unknown; webkitSpeechRecognition?: unknown };
+  return Boolean(w.SpeechRecognition || w.webkitSpeechRecognition);
 }
 
-export async function checkLocalDictation(): Promise<LocalDictationState> {
-  const Recognition = recognitionConstructor();
-  if (!Recognition || !('processLocally' in new Recognition())) return 'unsupported';
-  if (!Recognition.available) return 'ready';
-  return await Recognition.available({ langs: [language], processLocally: true }) === 'available' ? 'ready' : 'language_missing';
+export function isSpeechSynthesisSupported(): boolean {
+  return typeof window !== 'undefined' && 'speechSynthesis' in window && typeof SpeechSynthesisUtterance !== 'undefined';
 }
 
-interface DictationCallbacks {
-  onStart: () => void;
-  onTranscript: (text: string) => void;
-  onError: (message: string) => void;
-  onDone: () => void;
+export function isLlamreiSpeaking(): boolean {
+  return currentlySpeaking;
 }
 
-const dictationErrors: Record<string, string> = {
-  'not-allowed': 'Izin mikrofon ditolak.',
-  'service-not-allowed': 'Layanan dikte tidak diizinkan oleh browser.',
-  'audio-capture': 'Mikrofon tidak tersedia.',
-  'no-speech': 'Ucapan belum terdeteksi.',
-  'language-not-supported': 'Paket bahasa dikte lokal belum tersedia.',
-  network: 'Layanan dikte browser tidak dapat dihubungi.',
-};
+function setSpeakingState(next: boolean): void {
+  currentlySpeaking = next;
+  activeSpeakingListener?.(next);
+}
 
-export function startVoiceDictation(route: VoiceRoute, callbacks: DictationCallbacks): () => void {
-  const Recognition = recognitionConstructor();
-  if (!Recognition) throw new Error('Dikte belum tersedia di browser ini.');
-  const recognition = new Recognition();
-  if (route === 'device' && !('processLocally' in recognition)) throw new Error('Dikte lokal belum tersedia di browser ini.');
-  if ('processLocally' in recognition) recognition.processLocally = route === 'device';
-  recognition.lang = language;
-  recognition.continuous = false;
-  recognition.interimResults = false;
-  recognition.maxAlternatives = 1;
+export function stopLlamreiSpeech(interrupted = true): void {
+  if (!isSpeechSynthesisSupported()) {
+    setSpeakingState(false);
+    return;
+  }
+  const wasSpeaking = currentlySpeaking || window.speechSynthesis.speaking;
+  const elapsed = activeSpeakStartedAt > 0 ? Math.max(0, Math.round(performance.now() - activeSpeakStartedAt)) : 0;
+  activeUtteranceId += 1;
+  activeSpeakStartedAt = 0;
+  window.speechSynthesis.cancel();
+  if (wasSpeaking && interrupted && activeTelemetryHook) {
+    activeTelemetryHook({ direction: 'tts', provider: 'web_speech', durationMs: elapsed, interrupted: true });
+  }
+  setSpeakingState(false);
+}
 
+export function startVoiceDictation(
+  onTranscript: (text: string) => void,
+  onError: (msg: string) => void,
+  onDone: () => void,
+  options: {
+    wakePhraseOnly?: boolean;
+    onMetric?: (sample: VoiceTelemetrySample) => void;
+  } = {},
+): () => void {
+  // Always interrupt active TTS before opening microphone
+  stopLlamreiSpeech(true);
+
+  const w = window as unknown as {
+    SpeechRecognition?: new () => BrowserSpeechRecognition;
+    webkitSpeechRecognition?: new () => BrowserSpeechRecognition;
+  };
+  const Ctor = w.SpeechRecognition ?? w.webkitSpeechRecognition;
+  if (!Ctor) {
+    onError('Browser ini tidak mendukung Web Speech API (pakai Chrome/Brave atau ketik langsung).');
+    onDone();
+    return () => {};
+  }
+
+  const startedAt = performance.now();
+  let completed = false;
+  let cancelledByUser = false;
   let finished = false;
-  let timer: number | undefined;
-  function finish(cancelled: boolean) {
+  const finish = () => {
     if (finished) return;
     finished = true;
-    window.clearTimeout(timer);
-    recognition.onstart = null;
-    recognition.onresult = null;
-    recognition.onerror = null;
-    recognition.onend = null;
-    if (cancelled) {
-      try { recognition.abort(); } catch { /* Recognition may already have stopped. */ }
+    onDone();
+  };
+
+  const rec = new Ctor();
+  rec.lang = 'id-ID';
+  rec.interimResults = false;
+  rec.maxAlternatives = 1;
+  rec.onresult = (ev) => {
+    const raw = (ev.results?.[0]?.[0]?.transcript ?? '').trim();
+    if (!raw) return;
+    let transcript = raw;
+    if (options.wakePhraseOnly) {
+      const match = raw.match(/^(?:hey|hai|halo)\s+(?:jarvis|llamrei)[,:\s]*(.+)$/i);
+      if (!match) {
+        onError('Frasa pemicu ("Hai JARVIS / Hai LLAMREI") tidak terdeteksi.');
+        return;
+      }
+      transcript = match[1].trim();
     }
-    callbacks.onDone();
-  }
-  recognition.onstart = callbacks.onStart;
-  recognition.onresult = (event) => {
-    const transcript = event.results[0]?.[0]?.transcript.trim();
-    if (transcript) callbacks.onTranscript(transcript);
+    completed = true;
+    options.onMetric?.({
+      direction: 'stt',
+      provider: 'web_speech',
+      durationMs: Math.max(0, Math.round(performance.now() - startedAt)),
+      interrupted: false,
+    });
+    if (transcript) onTranscript(transcript);
   };
-  recognition.onerror = ({ error }) => {
-    callbacks.onError(dictationErrors[error] ?? 'Dikte terhenti. Coba lagi atau lanjutkan dengan mengetik.');
-    finish(true);
+  rec.onerror = (ev) => {
+    if (!completed && options.onMetric) {
+      options.onMetric({
+        direction: 'stt',
+        provider: 'web_speech',
+        durationMs: Math.max(0, Math.round(performance.now() - startedAt)),
+        interrupted: true,
+      });
+    }
+    onError(`Voice recognition error: ${ev.error}`);
+    finish();
   };
-  recognition.onend = () => finish(false);
+  rec.onend = () => {
+    if (!completed && cancelledByUser && options.onMetric) {
+      options.onMetric({
+        direction: 'stt',
+        provider: 'web_speech',
+        durationMs: Math.max(0, Math.round(performance.now() - startedAt)),
+        interrupted: true,
+      });
+    }
+    finish();
+  };
   try {
-    recognition.start();
-    if (!finished) timer = window.setTimeout(() => finish(true), 20_000);
-  } catch (error) {
-    finish(true);
-    throw error;
+    rec.start();
+  } catch (err) {
+    onError(err instanceof Error ? err.message : 'Dikte belum dapat dimulai.');
+    finish();
+    return () => {};
   }
-  return () => finish(true);
+  return () => {
+    cancelledByUser = true;
+    try {
+      rec.stop();
+    } catch {
+      finish();
+    }
+  };
 }
 
-function selectVoice(route: VoiceRoute): SpeechSynthesisVoice | undefined {
-  const voices = window.speechSynthesis?.getVoices() ?? [];
-  const eligible = route === 'device' ? voices.filter((voice) => voice.localService === true) : voices;
-  return eligible.find(({ lang }) => lang.toLowerCase().startsWith('id')) ?? eligible[0];
-}
-
-export function hasLocalPlayback(): boolean {
-  return Boolean(selectVoice('device'));
-}
-
-export function speakLlamreiReply(text: string, route: VoiceRoute, onDone: (failed: boolean) => void): (() => void) | null {
-  const synthesis = window.speechSynthesis;
-  if (!synthesis || typeof SpeechSynthesisUtterance === 'undefined') return null;
-  const voice = selectVoice(route);
-  if (route === 'device' && !voice) return null;
-  const utterance = new SpeechSynthesisUtterance(text.replace(/[*_`#]/g, '').slice(0, 400));
-  if (voice) utterance.voice = voice;
-  utterance.lang = voice?.lang ?? language;
-  utterance.rate = 1.05;
-
-  let finished = false;
-  let timer: number | undefined;
-  function finish(failed: boolean, cancel: boolean) {
-    if (finished) return;
-    finished = true;
-    window.clearTimeout(timer);
-    utterance.onend = null;
-    utterance.onerror = null;
-    if (cancel) synthesis.cancel();
-    onDone(failed);
+export function speakLlamreiReply(
+  text: string,
+  options: {
+    onStateChange?: (speaking: boolean) => void;
+    onMetric?: (sample: VoiceTelemetrySample) => void;
+  } = {},
+): () => void {
+  if (!isSpeechSynthesisSupported()) {
+    options.onStateChange?.(false);
+    return () => {};
   }
-  utterance.onend = () => finish(false, false);
-  utterance.onerror = () => finish(true, false);
+  stopLlamreiSpeech(true);
+  const token = ++activeUtteranceId;
+  activeTelemetryHook = options.onMetric;
+  activeSpeakingListener = options.onStateChange;
+
+  const clean = text.replace(/[*_`#[\]()>]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!clean) {
+    setSpeakingState(false);
+    return () => {};
+  }
+
+  const utter = new SpeechSynthesisUtterance(clean.slice(0, 500));
+  utter.lang = 'id-ID';
+  utter.rate = 1.05;
+  activeSpeakStartedAt = performance.now();
+  setSpeakingState(true);
+
+  utter.onend = () => {
+    if (token !== activeUtteranceId) return;
+    const elapsed = Math.max(0, Math.round(performance.now() - activeSpeakStartedAt));
+    activeSpeakStartedAt = 0;
+    setSpeakingState(false);
+    options.onMetric?.({ direction: 'tts', provider: 'web_speech', durationMs: elapsed, interrupted: false });
+  };
+
+  utter.onerror = () => {
+    if (token !== activeUtteranceId) return;
+    activeSpeakStartedAt = 0;
+    setSpeakingState(false);
+  };
+
   try {
-    synthesis.cancel();
-    synthesis.speak(utterance);
-    if (!finished) timer = window.setTimeout(() => finish(true, true), 60_000);
+    window.speechSynthesis.speak(utter);
   } catch {
-    finish(true, true);
-    return null;
+    if (token === activeUtteranceId) {
+      activeSpeakStartedAt = 0;
+      setSpeakingState(false);
+    }
+    return () => {};
   }
-  return () => finish(false, true);
+  return () => {
+    if (token === activeUtteranceId) {
+      stopLlamreiSpeech(true);
+    }
+  };
 }

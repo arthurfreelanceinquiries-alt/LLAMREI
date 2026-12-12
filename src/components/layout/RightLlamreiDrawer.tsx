@@ -1,17 +1,16 @@
-import { ArrowRight, Bot, History, Image, Mic, Send, Settings2, Square, Volume2, VolumeX, X } from 'lucide-react';
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { Bot, Camera, History, Mic, Send, Settings2, Sparkles, Square, Volume2, VolumeX, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import { MAX_AGENT_PROMPT_CHARS, type AgentProgress, type AgentSource } from '../../../shared/ai-protocol';
-import { proposeWorkspaceNavigation, type WorkspaceDestination } from '../../../shared/workspace-navigation';
+import type { JarvisOrbState } from '../../../shared/media';
 import { aiProviderLabels } from '../../lib/ai-provider-options';
 import type { AgentReply, AgentRequest, AgentRequestControls } from '../../lib/agent-client';
 import { formatWibStamp } from '../../lib/calendar-time';
+import { reportVoiceTelemetry } from '../../lib/media-client';
 import { usePendingAction } from '../../lib/use-pending-action';
-import { checkLocalDictation, hasLocalPlayback, isVoiceRecognitionSupported, speakLlamreiReply, startVoiceDictation, type LocalDictationState, type VoiceRoute } from '../../lib/voice';
+import { isVoiceRecognitionSupported, speakLlamreiReply, startVoiceDictation, stopLlamreiSpeech } from '../../lib/voice';
 import type { AiProviderCatalogSummary, AiProviderId, ApprovalCard, AuditLogItem, ChatMessageItem } from '../../types/llamrei';
+import { JarvisOrb } from '../media/JarvisOrb';
 import { Control } from '../ui/Control';
-import { DialogPanel } from '../ui/DialogPanel';
-
-const VisionPanel = lazy(() => import('../vision/VisionPanel').then(({ VisionPanel }) => ({ default: VisionPanel })));
 
 export interface CopilotDraft {
   prompt: string;
@@ -25,18 +24,29 @@ interface Props {
   allowCloudContext: boolean;
   pendingContext: Record<string, unknown> | null;
   draft?: CopilotDraft | null;
+  activeMedia?: { screen: boolean; camera: boolean };
+  micOptedIn?: boolean;
+  onOpenMediaControls?: () => void;
+  onSpeakingChange?: (speaking: boolean) => void;
+  onListeningChange?: (listening: boolean) => void;
   onDraftLoaded: () => void;
   onClearContext: (expected?: Record<string, unknown>) => void;
   onSendPrompt: (request: AgentRequest, controls: AgentRequestControls) => Promise<AgentReply>;
   onApproveAudit: (auditId: string) => Promise<void>;
   onUndoAudit: (auditId: string) => Promise<void>;
   onOpenMemory: (id: string) => void;
-  onNavigateWorkspace: (destination: WorkspaceDestination['tab']) => void;
   onOpenIntegrations: () => void;
   onClose: () => void;
 }
 
-const undoKinds = new Set(['revert_scheduled_message', 'delete_task', 'delete_created_event', 'restore_task_alarm', 'restore_schedule']);
+const undoKinds = new Set([
+  'revert_scheduled_message',
+  'delete_task',
+  'delete_created_event',
+  'restore_task_alarm',
+  'restore_schedule',
+  'restore_calendar_and_alarms',
+]);
 const actionStatus: Record<string, string> = {
   pending_approval: 'Perlu persetujuan',
   executing: 'Sedang diproses',
@@ -93,32 +103,37 @@ function stageLabel(stage: Extract<AgentProgress, { type: 'state' }>): string {
 
 export function RightLlamreiDrawer({
   messages, auditLogs, aiProviders, connectedAppsCount = 0, allowCloudContext,
-  pendingContext, draft, onDraftLoaded, onClearContext, onSendPrompt, onApproveAudit, onUndoAudit,
-  onOpenIntegrations, onOpenMemory, onNavigateWorkspace, onClose,
+  pendingContext, draft, activeMedia, micOptedIn = false, onOpenMediaControls, onSpeakingChange, onListeningChange,
+  onDraftLoaded, onClearContext, onSendPrompt, onApproveAudit, onUndoAudit,
+  onOpenIntegrations, onOpenMemory, onClose,
 }: Props) {
   const [input, setInput] = useState(() => draft?.prompt ?? '');
-  const [view, setView] = useState<'chat' | 'audit' | 'vision'>('chat');
+  const [view, setView] = useState<'chat' | 'audit'>('chat');
   const [configOpen, setConfigOpen] = useState(false);
-  const [dictation, setDictation] = useState<{ route: VoiceRoute; recording: boolean }>();
-  const [playback, setPlayback] = useState<VoiceRoute>();
-  const [speaking, setSpeaking] = useState(false);
-  const [voicePermission, setVoicePermission] = useState<'dictation' | 'playback'>();
-  const [localDictation, setLocalDictation] = useState<LocalDictationState>();
+  const [orbMode, setOrbMode] = useState(() => {
+    try { return localStorage.getItem('llamrei_jarvis_orb') === 'true'; } catch { return false; }
+  });
+  const [listening, setListening] = useState(false);
+  const [ttsEnabled, setTtsEnabled] = useState(false);
+  const [ttsSpeaking, setTtsSpeaking] = useState(false);
+  const [wakePhraseOnly, setWakePhraseOnly] = useState(false);
   const [voiceNote, setVoiceNote] = useState('');
   const [providerOverride, setProviderOverride] = useState<AiProviderId>();
   const [modelOverride, setModelOverride] = useState('');
   const [useMemory, setUseMemory] = useState(false);
-  const [pending, setPending] = useState<{ prompt: string; text: string; label: string }>();
+  const [pending, setPending] = useState<{ prompt: string; text: string; label: string; stage?: 'routing' | 'tools' | 'answering' }>();
   const [feedback, setFeedback] = useState<{ text: string; error?: boolean }>();
-  const [navigation, setNavigation] = useState<{ destination: WorkspaceDestination; prompt?: string }>();
   const [retryPrompt, setRetryPrompt] = useState<{ prompt: string; requestId: string }>();
   const stopVoice = useRef<(() => void) | null>(null);
-  const stopSpeech = useRef<(() => void) | null>(null);
   const activeRequest = useRef<AbortController | null>(null);
   const lastSpoken = useRef<string | null>(messages.at(-1)?.id ?? null);
   const scroller = useRef<HTMLDivElement>(null);
   const followLatest = useRef(true);
   const composer = useRef<HTMLTextAreaElement>(null);
+  const speakingCbRef = useRef(onSpeakingChange);
+  const listeningCbRef = useRef(onListeningChange);
+  speakingCbRef.current = onSpeakingChange;
+  listeningCbRef.current = onListeningChange;
   const audit = usePendingAction();
   const selectedProvider = providerOverride ?? aiProviders?.activeProvider ?? 'auto';
   const provider = aiProviders?.providers.find((item) => item.id === selectedProvider);
@@ -127,12 +142,47 @@ export function RightLlamreiDrawer({
   const lastMessage = messages.at(-1);
   const assistantName = aiProviders?.assistantPersona === 'llamrei' ? 'LLAMREI' : 'JARVIS';
 
+  const orbState: JarvisOrbState = feedback?.error
+    ? 'error'
+    : listening
+      ? 'listening'
+      : pending?.stage === 'tools'
+        ? 'acting'
+        : pending
+          ? 'thinking'
+          : ttsSpeaking
+            ? 'speaking'
+            : 'idle';
+
+  useEffect(() => {
+    try { localStorage.setItem('llamrei_jarvis_orb', String(orbMode)); } catch { /* ignore */ }
+  }, [orbMode]);
+
+  useEffect(() => {
+    onSpeakingChange?.(ttsSpeaking);
+  }, [ttsSpeaking, onSpeakingChange]);
+
+  useEffect(() => {
+    onListeningChange?.(listening);
+  }, [listening, onListeningChange]);
+
+  useEffect(() => {
+    if (!micOptedIn && listening) {
+      stopVoice.current?.();
+      setListening(false);
+      setVoiceNote('Izin mikrofon dicabut — dikte dihentikan.');
+    }
+  }, [micOptedIn, listening]);
+
   useEffect(() => {
     if (!draft) return;
+    stopLlamreiSpeech(true);
     setInput(draft.prompt);
     setFeedback(undefined);
     setView('chat');
-    composer.current?.focus();
+    if (!document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]')) {
+      composer.current?.focus();
+    }
     onDraftLoaded();
   }, [draft, onDraftLoaded]);
 
@@ -141,50 +191,20 @@ export function RightLlamreiDrawer({
   }, [lastMessage?.id, view, pending]);
 
   useEffect(() => {
-    if (voicePermission !== 'dictation') return;
-    let cancelled = false;
-    setLocalDictation(undefined);
-    void checkLocalDictation().then((state) => {
-      if (!cancelled) setLocalDictation(state);
-    }).catch(() => { if (!cancelled) setLocalDictation('unsupported'); });
-    return () => { cancelled = true; };
-  }, [voicePermission]);
-
-  useEffect(() => {
-    if (view !== 'chat' || !playback || dictation || document.hidden || lastMessage?.role !== 'assistant' || lastSpoken.current === lastMessage.id) return;
-    stopSpeech.current?.();
+    if (!ttsEnabled || lastMessage?.role !== 'assistant' || lastSpoken.current === lastMessage.id) return;
     lastSpoken.current = lastMessage.id;
-    if (playback === 'browser' && (useMemory || lastMessage.memory_refs_json || readSources(lastMessage.source_refs_json).some(({ memoryId }) => memoryId))) {
-      setVoiceNote('Balasan yang memakai memori memerlukan suara lokal.');
-      return;
-    }
-    let finished = false;
-    setSpeaking(true);
-    const stop = speakLlamreiReply(lastMessage.content, playback, (failed) => {
-      finished = true;
-      stopSpeech.current = null;
-      setSpeaking(false);
-      if (failed) setVoiceNote('Pembacaan suara terhenti.');
+    speakLlamreiReply(lastMessage.content, {
+      onStateChange: setTtsSpeaking,
+      onMetric: (sample) => { void reportVoiceTelemetry(sample).catch(() => undefined); },
     });
-    if (!finished) stopSpeech.current = stop;
-    if (!stop) {
-      setSpeaking(false);
-      setVoiceNote('Suara yang diizinkan belum tersedia di browser ini.');
-    }
-  }, [playback, lastMessage, dictation, useMemory, view]);
+  }, [ttsEnabled, lastMessage]);
 
-  useEffect(() => {
-    function stopMedia() {
-      stopVoice.current?.();
-      stopSpeech.current?.();
-    }
-    function handleVisibility() { if (document.hidden) stopMedia(); }
-    document.addEventListener('visibilitychange', handleVisibility);
-    return () => {
-      document.removeEventListener('visibilitychange', handleVisibility);
-      activeRequest.current?.abort();
-      stopMedia();
-    };
+  useEffect(() => () => {
+    activeRequest.current?.abort();
+    stopVoice.current?.();
+    stopLlamreiSpeech(true);
+    speakingCbRef.current?.(false);
+    listeningCbRef.current?.(false);
   }, []);
 
   async function submitPrompt() {
@@ -194,18 +214,13 @@ export function RightLlamreiDrawer({
       setFeedback({ error: true, text: `Pesan dapat memuat hingga ${MAX_AGENT_PROMPT_CHARS} karakter.` });
       return;
     }
-    const destination = proposeWorkspaceNavigation(prompt);
-    if (destination) {
-      stopVoice.current?.();
-      setNavigation({ destination, prompt });
-      return;
-    }
+    stopLlamreiSpeech(true);
     const request = new AbortController();
     const requestId = retryPrompt?.prompt === prompt ? retryPrompt.requestId : crypto.randomUUID();
     activeRequest.current = request;
     followLatest.current = true;
     setFeedback(undefined);
-    setPending({ prompt, text: '', label: 'Menyiapkan balasan…' });
+    setPending({ prompt, text: '', label: 'Menyiapkan balasan…', stage: 'routing' });
     try {
       const result = await onSendPrompt({
         prompt, requestId, contextAttachment: pendingContext, providerOverride: selectedProvider, modelOverride: selectedModel || undefined, useMemory,
@@ -217,7 +232,7 @@ export function RightLlamreiDrawer({
             if (!current) return current;
             return progress.type === 'delta'
               ? { ...current, text: current.text + progress.text }
-              : { ...current, text: '', label: stageLabel(progress) };
+              : { ...current, text: '', label: stageLabel(progress), stage: progress.stage };
           });
         },
       });
@@ -239,43 +254,32 @@ export function RightLlamreiDrawer({
     }
   }
 
-  function beginDictation(route: VoiceRoute) {
-    if (stopVoice.current) return;
-    stopSpeech.current?.();
-    setVoicePermission(undefined);
-    setVoiceNote('');
-    setDictation({ route, recording: false });
-    try {
-      let finished = false;
-      const stop = startVoiceDictation(route, {
-        onStart: () => setDictation({ route, recording: true }),
-        onTranscript: (transcript) => setInput((value) => [value.trimEnd(), transcript].filter(Boolean).join(' ').slice(0, MAX_AGENT_PROMPT_CHARS)),
-        onError: setVoiceNote,
-        onDone: () => {
-          finished = true;
-          stopVoice.current = null;
-          setDictation(undefined);
-          if (!document.hidden) composer.current?.focus();
-        },
-      });
-      if (!finished) stopVoice.current = stop;
-    } catch {
-      setDictation(undefined);
-      setVoiceNote('Dikte belum dapat dimulai.');
+  function toggleMic() {
+    if (listening) {
+      stopVoice.current?.();
+      return;
     }
-  }
-
-  function togglePlayback() {
+    if (!micOptedIn) {
+      stopLlamreiSpeech(true);
+      setVoiceNote('Izin mikrofon belum diaktifkan (default-deny). Aktifkan di Kontrol Suara & Visi.');
+      return;
+    }
     setVoiceNote('');
-    if (playback) {
-      stopSpeech.current?.();
-      setPlayback(undefined);
-    } else if (hasLocalPlayback()) {
-      setPlayback('device');
-    } else if ('speechSynthesis' in window) {
-      setVoicePermission('playback');
-    } else {
-      setVoiceNote('Pembacaan suara belum tersedia di browser ini.');
+    setListening(true);
+    try {
+      stopVoice.current = startVoiceDictation((transcript) => setInput(transcript), setVoiceNote, () => {
+        setListening(false);
+        stopVoice.current = null;
+        if (!document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]')) {
+          composer.current?.focus();
+        }
+      }, {
+        wakePhraseOnly,
+        onMetric: (sample) => { void reportVoiceTelemetry(sample).catch(() => undefined); },
+      });
+    } catch {
+      setListening(false);
+      setVoiceNote('Dikte belum dapat dimulai.');
     }
   }
 
@@ -290,27 +294,43 @@ export function RightLlamreiDrawer({
           <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-[var(--accent-soft)] text-[var(--accent)]"><Bot size={20} aria-hidden="true" /></span>
           <div className="min-w-0 flex-1">
             <h2 className="font-semibold">{assistantName}</h2>
-            <p className="text-xs text-[var(--text-secondary)]">{view === 'vision' ? 'Analisis Ollama lokal' : useMemory ? 'Memori lokal' : allowCloudContext ? 'Akses konteks cloud diizinkan' : 'Konteks lokal'}</p>
+            <p className="text-xs text-[var(--text-secondary)]">{useMemory ? 'Memori lokal' : allowCloudContext ? 'Akses konteks cloud diizinkan' : 'Konteks lokal'}</p>
           </div>
-          <Control aria-label="Bacakan balasan" title="Bacakan balasan" aria-pressed={Boolean(playback)} onClick={togglePlayback}>
-            {playback ? <Volume2 aria-hidden="true" /> : <VolumeX aria-hidden="true" />}
-          </Control>
+          {ttsSpeaking && (
+            <Control aria-label="Hentikan suara asisten" title="Hentikan suara asisten" className="ds-control--outline" onClick={() => stopLlamreiSpeech(true)}>
+              <Square aria-hidden="true" />
+            </Control>
+          )}
+          <Control aria-label="Bacakan balasan" title="Bacakan balasan" aria-pressed={ttsEnabled} onClick={() => {
+            if (ttsEnabled) stopLlamreiSpeech(true);
+            setTtsEnabled(!ttsEnabled);
+          }}>{ttsEnabled ? <Volume2 aria-hidden="true" /> : <VolumeX aria-hidden="true" />}</Control>
           <Control aria-label="Tutup JARVIS" onClick={onClose}><X aria-hidden="true" /></Control>
         </div>
         <div className="mt-2 flex flex-wrap gap-1">
           <Control className="ds-segment" aria-pressed={view === 'chat'} onClick={() => setView('chat')}>Percakapan</Control>
-          <Control className="ds-segment" aria-pressed={view === 'audit'} onClick={() => { stopVoice.current?.(); stopSpeech.current?.(); setView('audit'); }}><History aria-hidden="true" /> Riwayat aksi</Control>
-          <Control className="ds-segment" aria-pressed={view === 'vision'} onClick={() => { stopVoice.current?.(); stopSpeech.current?.(); setView('vision'); }}><Image aria-hidden="true" /> Penglihatan</Control>
+          <Control className="ds-segment" aria-pressed={view === 'audit'} onClick={() => setView('audit')}><History aria-hidden="true" /> Riwayat aksi</Control>
+          <Control aria-label="Mode Orb JARVIS" aria-pressed={orbMode} title="Mode Orb JARVIS" onClick={() => setOrbMode(!orbMode)}><Sparkles aria-hidden="true" /></Control>
+          {onOpenMediaControls && (
+            <Control aria-label="Kontrol Suara, Layar & Kamera" title="Kontrol Suara, Layar & Kamera" onClick={onOpenMediaControls}>
+              <Camera aria-hidden="true" />
+            </Control>
+          )}
           <Control aria-label="Pilihan model" aria-expanded={configOpen} title="Pilihan model" onClick={() => setConfigOpen(!configOpen)}><Settings2 aria-hidden="true" /></Control>
         </div>
-        {dictation && <p role="status" className="mt-2 text-sm text-[var(--accent)]">
-          {dictation.recording ? 'Mikrofon aktif' : 'Menunggu akses mikrofon'} · {dictation.route === 'device' ? 'lokal' : 'daring'}
-        </p>}
-        {speaking && <div className="mt-2 flex flex-wrap items-center gap-2">
-          <p role="status" className="text-sm text-[var(--accent)]">Membacakan balasan · {playback === 'device' ? 'lokal' : 'daring'}</p>
-          <Control className="ds-control--outline" onClick={() => stopSpeech.current?.()}><Square aria-hidden="true" /> Hentikan suara</Control>
-        </div>}
-        {voiceNote && <p className="ds-note mt-2" role="status">{voiceNote}</p>}
+        {(listening || ttsSpeaking || activeMedia?.screen || activeMedia?.camera) && (
+          <div role="status" className="mt-2 flex flex-wrap items-center gap-1.5 rounded-lg border border-[var(--border-accent)] bg-[var(--accent-soft)] px-2.5 py-1 text-xs text-[var(--text-primary)]">
+            {listening && <span>● Mikrofon mendengar</span>}
+            {ttsSpeaking && <span>● Berbicara</span>}
+            {activeMedia?.screen && <span>● Layar aktif</span>}
+            {activeMedia?.camera && <span>● Kamera aktif</span>}
+          </div>
+        )}
+        {orbMode && (
+          <div className="mt-2">
+            <JarvisOrb state={orbState} />
+          </div>
+        )}
         {configOpen && (
           <div className="mt-2 space-y-2 rounded-lg bg-[var(--bg-elevated)] p-3">
             <label className="ds-label">Penyedia
@@ -329,13 +349,17 @@ export function RightLlamreiDrawer({
                 </select>
               </label>
             )}
+            <label className="flex min-h-9 items-center gap-2 text-xs text-[var(--text-secondary)]">
+              <input type="checkbox" checked={wakePhraseOnly} onChange={(event) => setWakePhraseOnly(event.target.checked)} />
+              Wajibkan kata pemicu (&quot;Hai JARVIS&quot;) saat dikte
+            </label>
             <Control className="ds-control--outline" onClick={onOpenIntegrations}>Integrasi ({connectedAppsCount})</Control>
           </div>
         )}
       </header>
 
       {audit.error && <p className="ds-note mx-3 mt-2" role="alert">{audit.error}</p>}
-      <div ref={scroller} role="region" aria-label={view === 'audit' ? 'Riwayat aksi' : view === 'vision' ? 'Penglihatan' : 'Pesan percakapan'} tabIndex={0}
+      <div ref={scroller} role="region" aria-label={view === 'audit' ? 'Riwayat aksi' : 'Pesan percakapan'} tabIndex={0}
         className="themed-scroll min-h-0 flex-1 space-y-3 overflow-y-auto px-3 py-3 focus-visible:outline-offset-[-2px]"
         onScroll={(event) => {
           const { scrollHeight, scrollTop, clientHeight } = event.currentTarget;
@@ -357,8 +381,6 @@ export function RightLlamreiDrawer({
               </article>
             ))}
           </>
-        ) : view === 'vision' ? (
-          <Suspense fallback={<p role="status" className="text-sm text-[var(--text-secondary)]">Memuat analisis gambar…</p>}><VisionPanel /></Suspense>
         ) : (
           <>
             {!messages.length && !pending && <p className="py-4 text-sm text-[var(--text-secondary)]">Belum ada percakapan.</p>}
@@ -392,7 +414,7 @@ export function RightLlamreiDrawer({
                       <p className={`text-xs font-semibold ${card.status === 'pending_approval' ? 'text-[var(--warning)]' : 'text-[var(--text-secondary)]'}`}>{statusText(card)}</p>
                       <h3 className="text-sm font-semibold">{card.title}</h3>
                       <p className="whitespace-pre-wrap text-sm text-[var(--text-secondary)]">{card.summary}</p>
-                      {card.status === 'pending_approval' && card.args && (card.toolName === 'create_clickup_task' || card.toolName === 'set_task_alarm_and_calendar') && (
+                      {card.status === 'pending_approval' && card.args && (card.toolName === 'create_clickup_task' || card.toolName === 'set_task_alarm_and_calendar' || card.toolName === 'delete_calendar_and_alarms') && (
                         <details>
                           <summary className="flex min-h-11 cursor-pointer items-center text-xs font-medium text-[var(--text-secondary)]">Parameter aksi</summary>
                           <pre className="whitespace-pre-wrap rounded bg-[var(--bg-elevated)] p-2 text-xs [overflow-wrap:anywhere]">{JSON.stringify(card.args, null, 2)}</pre>
@@ -438,12 +460,16 @@ export function RightLlamreiDrawer({
           )}
           {!input && !pending && (
             <div className="flex flex-wrap gap-1">
-              <Control className="ds-control--outline" onClick={() => { setInput('Briefing pagi'); composer.current?.focus(); }}>Briefing pagi</Control>
-              <Control className="ds-control--outline" onClick={() => { setInput('Auto schedule hari ini'); composer.current?.focus(); }}>Susun jadwal</Control>
-              <Control className="ds-control--outline" onClick={() => {
-                const destination = proposeWorkspaceNavigation('buka kalender');
-                if (destination) { stopVoice.current?.(); setNavigation({ destination }); }
-              }}>Buka kalender</Control>
+              <Control className="ds-control--outline" onClick={() => { if (ttsSpeaking) stopLlamreiSpeech(true); setInput('Briefing pagi'); composer.current?.focus(); }}>Briefing pagi</Control>
+              <Control className="ds-control--outline" onClick={() => { if (ttsSpeaking) stopLlamreiSpeech(true); setInput('Auto schedule hari ini'); composer.current?.focus(); }}>Susun jadwal</Control>
+            </div>
+          )}
+          {voiceNote && (
+            <div className="ds-note flex flex-wrap items-center justify-between gap-2" role="status">
+              <span>{voiceNote}</span>
+              {!micOptedIn && onOpenMediaControls && (
+                <Control className="ds-control--outline" onClick={onOpenMediaControls}>Buka Kontrol Media</Control>
+              )}
             </div>
           )}
           {feedback && <p className="ds-note" role={feedback.error ? 'alert' : 'status'}>{feedback.text}</p>}
@@ -458,15 +484,15 @@ export function RightLlamreiDrawer({
               rows={2}
               maxLength={MAX_AGENT_PROMPT_CHARS}
               value={input}
-              onChange={(event) => setInput(event.target.value)}
+              onChange={(event) => {
+                if (ttsSpeaking) stopLlamreiSpeech(true);
+                setInput(event.target.value);
+              }}
               placeholder={`Tanya ${assistantName}…`}
             />
             <div className="flex justify-between">
-              <Control aria-label={dictation ? 'Hentikan dikte' : 'Dikte pesan'} aria-pressed={Boolean(dictation)} title="Dikte pesan" disabled={!isVoiceRecognitionSupported()} onClick={() => {
-                if (dictation) stopVoice.current?.();
-                else { setLocalDictation(undefined); setVoicePermission('dictation'); }
-              }}>
-                {dictation ? <Square aria-hidden="true" /> : <Mic aria-hidden="true" />}
+              <Control aria-label={listening ? 'Hentikan dikte' : 'Dikte pesan'} aria-pressed={listening} title={micOptedIn ? 'Dikte pesan' : 'Izin mikrofon nonaktif'} disabled={!isVoiceRecognitionSupported()} onClick={toggleMic}>
+                {listening ? <Square aria-hidden="true" /> : <Mic aria-hidden="true" />}
               </Control>
               {pending ? (
                 <Control key="stop" className="ds-control--outline" onClick={(event) => {
@@ -482,46 +508,6 @@ export function RightLlamreiDrawer({
           </form>
         </div>
       )}
-      {navigation && <DialogPanel label="Tinjau navigasi" className="workspace-form-dialog" onClose={() => setNavigation(undefined)}>
-        <div className="space-y-3 p-4">
-          <h2 className="text-lg font-semibold">Tinjau navigasi</h2>
-          <p className="text-sm text-[var(--text-secondary)]">Buka {navigation.destination.title} di workspace LLAMREI?</p>
-          <div className="flex flex-wrap justify-end gap-2">
-            <Control onClick={() => setNavigation(undefined)}>Batal</Control>
-            <Control className="ds-control--primary" onClick={() => {
-              if (input.trim() === navigation.prompt) setInput('');
-              setNavigation(undefined);
-              onNavigateWorkspace(navigation.destination.tab);
-            }}>Buka halaman <ArrowRight aria-hidden="true" /></Control>
-          </div>
-        </div>
-      </DialogPanel>}
-      {voicePermission === 'dictation' && <DialogPanel label="Izin mikrofon" className="workspace-form-dialog" onClose={() => setVoicePermission(undefined)}>
-        <div className="space-y-3 p-4">
-          <h2 className="text-lg font-semibold">Izin mikrofon</h2>
-          <p role="status" className="text-sm text-[var(--text-secondary)]">
-            {localDictation === 'ready' ? 'Dikte lokal tersedia. Tinjau hasilnya sebelum mengirim pesan.'
-              : localDictation === 'language_missing' ? 'Paket bahasa Indonesia untuk dikte lokal belum terpasang.'
-              : localDictation === 'unsupported' ? 'Dikte lokal belum tersedia di browser ini.' : 'Memeriksa dukungan dikte lokal…'}
-          </p>
-          <p className="text-sm text-[var(--text-secondary)]">Dikte daring dapat mengirim audio mikrofon ke penyedia layanan browser.</p>
-          <div className="flex flex-wrap justify-end gap-2">
-            <Control onClick={() => setVoicePermission(undefined)}>Tutup</Control>
-            <Control className="ds-control--outline" onClick={() => beginDictation('browser')}>Gunakan dikte daring</Control>
-            <Control className="ds-control--primary" disabled={localDictation !== 'ready'} onClick={() => beginDictation('device')}>Mulai dikte lokal</Control>
-          </div>
-        </div>
-      </DialogPanel>}
-      {voicePermission === 'playback' && <DialogPanel label="Izin suara daring" className="workspace-form-dialog" onClose={() => setVoicePermission(undefined)}>
-        <div className="space-y-3 p-4">
-          <h2 className="text-lg font-semibold">Izin suara daring</h2>
-          <p className="text-sm text-[var(--text-secondary)]">Suara lokal belum tersedia. Pembacaan daring dapat mengirim teks balasan ke penyedia suara browser.</p>
-          <div className="flex flex-wrap justify-end gap-2">
-            <Control onClick={() => setVoicePermission(undefined)}>Tutup</Control>
-            <Control className="ds-control--outline" onClick={() => { setVoicePermission(undefined); setPlayback('browser'); }}>Izinkan sampai JARVIS ditutup</Control>
-          </div>
-        </div>
-      </DialogPanel>}
     </aside>
   );
 }

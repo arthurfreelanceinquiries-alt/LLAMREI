@@ -7,6 +7,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const MIGRATIONS_DIR = path.join(__dirname, 'migrations');
 
 let activeDb: DatabaseSync | null = null;
+let activeDbPath: string | null = null;
 
 export function todayWibIsoDate(now = new Date()): string {
   const fmt = new Intl.DateTimeFormat('en-CA', {
@@ -47,6 +48,7 @@ export function initDatabase(dbPath?: string): DatabaseSync {
     throw error;
   }
   activeDb = db;
+  activeDbPath = target;
   return db;
 }
 
@@ -80,10 +82,15 @@ export function getDb(): DatabaseSync {
   return activeDb;
 }
 
+export function getActiveDbPath(): string | null {
+  return activeDbPath;
+}
+
 export function closeDb(): void {
   if (activeDb) {
     activeDb.close();
     activeDb = null;
+    activeDbPath = null;
   }
 }
 
@@ -302,8 +309,8 @@ function seedInitialData(db: DatabaseSync): void {
     `INSERT INTO phone_notifications (id, device_id, app_package, app_name, sender_or_title, conversation_group, body_text, otp_code, can_reply, is_mention_tag, ai_intent, ai_urgency)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
-  insNotif.run('notif_wa_1', 'dev_infinix_note30', 'com.whatsapp', 'WhatsApp', 'Raka Pratama', 'BEM FEB Inti', '@Arthur tolong cek bagian RLS Supabase sebelum rapat besok siang ya!', null, 1, 1, 'task_request', 'high');
-  insNotif.run('notif_wa_2', 'dev_infinix_note30', 'com.whatsapp', 'WhatsApp', 'Sekretariat Prodi', 'Mahasiswa Akhir FEB', 'Arthur Reezan (312023002), jadwal pengumpulan form bimbingan paling lambat Jumat 16:00 WIB.', null, 1, 1, 'deadline', 'high');
+  insNotif.run('notif_wa_1', 'dev_infinix_note30', 'com.whatsapp', 'WhatsApp', 'Raka Pratama', 'BEM FEB Inti', '@Saya tolong cek bagian RLS Supabase sebelum rapat besok siang ya!', null, 1, 1, 'task_request', 'high');
+  insNotif.run('notif_wa_2', 'dev_infinix_note30', 'com.whatsapp', 'WhatsApp', 'Sekretariat Prodi', 'Mahasiswa Akhir FEB', 'Pemilik (Demo), jadwal pengumpulan form bimbingan paling lambat Jumat 16:00 WIB.', null, 1, 1, 'deadline', 'high');
   insNotif.run('notif_otp_1', 'dev_infinix_note30', 'com.google.android.apps.messaging', 'Messages', 'Bank BCA / OTP', null, 'Kode OTP Anda adalah 482910. Jangan berikan kepada siapa pun.', '482910', 0, 0, 'info', 'low');
 
   // Device Timeline
@@ -360,6 +367,8 @@ function seedInitialData(db: DatabaseSync): void {
   insSetting.run('ai_monthly_budget_usd', JSON.stringify(10.0));
   insSetting.run('paid_billing_verified', JSON.stringify(false));
   insSetting.run('allow_opencode_cli_fallback', JSON.stringify(false));
+  insSetting.run('antigravity_agent', JSON.stringify('llamrei'));
+  insSetting.run('allow_antigravity_cli_fallback', JSON.stringify(false));
   insSetting.run('composio_user_id', JSON.stringify('llamrei_local'));
   insSetting.run('composio_enabled_toolkits', JSON.stringify(['gmail', 'googlecalendar', 'googledocs', 'googlesheets', 'notion', 'github']));
   insSetting.run('deep_work_window', JSON.stringify({ startHour: 8, endHour: 22 }));

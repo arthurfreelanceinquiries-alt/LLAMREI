@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Control } from '../ui/Control';
 import type { ContactItem, ScheduledMessageItem } from '../../types/llamrei';
 
 interface Props {
@@ -35,32 +36,45 @@ export function ScheduledChatCenter({
   const [newContactName, setNewContactName] = useState('');
   const [newContactPhone, setNewContactPhone] = useState('');
   const [newContactHours, setNewContactHours] = useState('');
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const handleCompose = async (e: React.FormEvent) => {
     e.preventDefault();
     const contact = contacts.find((c) => c.id === selectedContactId);
     if (!contact || !messageBody.trim() || !scheduledTime) return;
-    await onCreateDraft({
-      contactId: contact.id,
-      recipientName: contact.name,
-      recipientAddress: contact.phone_e164,
-      channel,
-      purpose: purpose.trim() || 'Pesan Terjadwal',
-      messageBody: messageBody.trim(),
-      scheduledAt: new Date(scheduledTime).toISOString(),
-    });
-    setPurpose('');
-    setMessageBody('');
+    setActionError(null);
+    try {
+      await onCreateDraft({
+        contactId: contact.id,
+        recipientName: contact.name,
+        recipientAddress: contact.phone_e164,
+        channel,
+        purpose: purpose.trim() || 'Pesan Terjadwal',
+        messageBody: messageBody.trim(),
+        scheduledAt: new Date(scheduledTime).toISOString(),
+      });
+      setPurpose('');
+      setMessageBody('');
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Gagal membuat draf jadwal chat.');
+    }
   };
 
   return (
     <div className="space-y-3">
       <div className="pb-2 border-b" style={{ borderColor: 'var(--border-subtle)' }}>
-        <div className="text-xs font-mono-num" style={{ color: '#fbbf24' }}>
+        <div className="text-xs font-mono-num" style={{ color: 'var(--warning)' }}>
           OUTBOUND GATEKEEPER // APPROVE-THEN-AUTO-SEND (FR-22..26)
         </div>
         <h1 className="text-sm font-bold">Penjadwalan Chat Otomatis & Buku Kontak</h1>
       </div>
+
+      {actionError && (
+        <div role="alert" className="ds-note text-xs text-[var(--danger)] flex items-center justify-between gap-2">
+          <span>{actionError}</span>
+          <Control onClick={() => setActionError(null)} className="ds-control--outline text-xs">Tutup</Control>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-3">
         {/* Compose + Queue */}
@@ -116,9 +130,9 @@ export function ScheduledChatCenter({
               className="w-full px-2.5 py-1.5 rounded border outline-none"
               style={{ background: 'var(--bg-void)', borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' }}
             />
-            <button type="submit" className="px-3 py-1.5 rounded font-mono-num font-bold cursor-pointer" style={{ background: 'var(--accent)', color: 'var(--accent-fg)' }}>
+            <Control type="submit" className="ds-control--primary font-mono-num font-bold">
               Simpan Draf ke Antrean Approval
-            </button>
+            </Control>
           </form>
 
           {/* Messages Queue */}
@@ -141,7 +155,7 @@ export function ScheduledChatCenter({
                       className="px-2 py-0.5 rounded font-mono-num font-bold border"
                       style={
                         isPending
-                          ? { background: 'rgba(245,158,11,0.18)', color: '#fbbf24', borderColor: 'rgba(245,158,11,0.4)' }
+                          ? { background: 'var(--bg-elevated)', color: 'var(--warning)', borderColor: 'var(--warning)' }
                           : isApproved
                             ? { background: 'var(--accent-soft)', color: 'var(--accent)', borderColor: 'var(--border-accent)' }
                             : { background: 'var(--bg-elevated)', color: 'var(--text-secondary)', borderColor: 'var(--border-subtle)' }
@@ -151,7 +165,7 @@ export function ScheduledChatCenter({
                     </span>
                   </div>
 
-                  <div className="bg-black/25 p-2 rounded italic" style={{ color: 'var(--text-secondary)' }}>
+                  <div className="rounded border p-2 italic bg-[var(--bg-elevated)]" style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}>
                     "{m.message_body}"
                   </div>
                   {hasUnconfirmedOutcome && (
@@ -166,33 +180,44 @@ export function ScheduledChatCenter({
                     </span>
                     <div className="flex items-center gap-2">
                       {isPending && (
-                        <button
-                          onClick={() => void onApproveMessage(m.id)}
-                          className="px-2.5 py-1 rounded font-mono-num font-bold cursor-pointer"
-                          style={{ background: 'var(--accent)', color: 'var(--accent-fg)' }}
+                        <Control
+                          onClick={async () => {
+                            setActionError(null);
+                            try {
+                              await onApproveMessage(m.id);
+                            } catch (err) {
+                              setActionError(err instanceof Error ? err.message : 'Gagal menyetujui jadwal chat.');
+                            }
+                          }}
+                          className="ds-control--primary font-mono-num font-bold"
                         >
                           ✓ Approve & Jadwalkan
-                        </button>
+                        </Control>
                       )}
                       {(isPending || isFallbackReady) && (
                         <a
                           href={m.waMeUrl}
                           target="_blank"
                           rel="noreferrer"
-                          className="px-2.5 py-1 rounded font-mono-num border"
-                          style={{ background: 'var(--bg-elevated)', borderColor: 'var(--border-subtle)', color: 'var(--accent-2)' }}
+                          className="ds-control ds-control--outline font-mono-num text-[var(--accent-2)]"
                         >
                           Fallback wa.me ↗
                         </a>
                       )}
                       {(isPending || isApproved || isFallbackReady || hasUnconfirmedOutcome) && (
-                        <button
-                          onClick={() => void onUpdateMessageStatus(m.id, 'sent_manual_confirmed')}
-                          className="px-2 py-1 rounded font-mono-num border cursor-pointer"
-                          style={{ borderColor: 'var(--border-subtle)' }}
+                        <Control
+                          onClick={async () => {
+                            setActionError(null);
+                            try {
+                              await onUpdateMessageStatus(m.id, 'sent_manual_confirmed');
+                            } catch (err) {
+                              setActionError(err instanceof Error ? err.message : 'Gagal memperbarui status pesan.');
+                            }
+                          }}
+                          className="ds-control--outline font-mono-num"
                         >
                           Tandai Terkirim
-                        </button>
+                        </Control>
                       )}
                     </div>
                   </div>
@@ -205,22 +230,28 @@ export function ScheduledChatCenter({
         {/* Contact Book */}
         <div className="xl:col-span-4 themed-card p-3 space-y-3 text-xs h-fit">
           <div className="font-mono-num font-bold" style={{ color: 'var(--text-secondary)' }}>
-            📒 BUKU KONTAK & JAM AKTIF ({contacts.length})
+            BUKU KONTAK & JAM AKTIF ({contacts.length})
           </div>
           <form
             onSubmit={async (e) => {
               e.preventDefault();
               if (!newContactName.trim() || !newContactPhone.trim()) return;
-              await onCreateContact({
-                name: newContactName.trim(),
-                phoneE164: newContactPhone.trim(),
-                activeHoursNote: newContactHours.trim() || undefined,
-              });
-              setNewContactName('');
-              setNewContactPhone('');
-              setNewContactHours('');
+              setActionError(null);
+              try {
+                await onCreateContact({
+                  name: newContactName.trim(),
+                  phoneE164: newContactPhone.trim(),
+                  activeHoursNote: newContactHours.trim() || undefined,
+                });
+                setNewContactName('');
+                setNewContactPhone('');
+                setNewContactHours('');
+              } catch (err) {
+                setActionError(err instanceof Error ? err.message : 'Gagal menambah kontak.');
+              }
             }}
-            className="space-y-1.5 bg-black/25 p-2 rounded"
+            className="space-y-1.5 rounded border p-2 bg-[var(--bg-elevated)]"
+            style={{ borderColor: 'var(--border-subtle)' }}
           >
             <input
               value={newContactName}
@@ -243,14 +274,14 @@ export function ScheduledChatCenter({
               className="w-full px-2 py-1 rounded border outline-none"
               style={{ background: 'var(--bg-void)', borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' }}
             />
-            <button type="submit" className="w-full py-1 rounded font-bold cursor-pointer" style={{ background: 'var(--accent)', color: 'var(--accent-fg)' }}>
+            <Control type="submit" className="ds-control--primary w-full font-bold">
               + Tambah Kontak
-            </button>
+            </Control>
           </form>
 
           <div className="space-y-1.5">
             {contacts.map((c) => (
-              <div key={c.id} className="bg-black/25 p-2 rounded space-y-0.5">
+              <div key={c.id} className="rounded border p-2 space-y-0.5 bg-[var(--bg-elevated)]" style={{ borderColor: 'var(--border-subtle)' }}>
                 <div className="font-semibold">{c.name}</div>
                 <div className="font-mono-num" style={{ color: 'var(--accent-2)' }}>
                   +{c.phone_e164}

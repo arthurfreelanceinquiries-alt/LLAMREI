@@ -1,22 +1,14 @@
 import { X } from 'lucide-react';
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
-import type { MobileSyncReceipt } from '../shared/mobile-sync';
-import { CalendarAndAlarmView, type CalendarTarget } from './components/alarms/CalendarAndAlarmView';
+import { lazy, useCallback, useEffect, useRef, useState } from 'react';
+import type { CalendarTarget } from './components/alarms/CalendarAndAlarmView';
 import { HardAlarmOverlayModal } from './components/alarms/HardAlarmOverlayModal';
-import { ClickUpWorkspaceView } from './components/clickup/ClickUpWorkspaceView';
 import { TaskDetailDrawer } from './components/clickup/TaskDetailDrawer';
-import { GoalsAndLifeOsView } from './components/goals/GoalsAndLifeOsView';
-import { InboxView } from './components/inbox/InboxView';
 import { LeftClickUpSidebar } from './components/layout/LeftClickUpSidebar';
-import type { CopilotDraft } from './components/layout/RightLlamreiDrawer';
+import { RightLlamreiDrawer, type CopilotDraft } from './components/layout/RightLlamreiDrawer';
 import { TopCommandBar } from './components/layout/TopCommandBar';
-import { ScheduledChatCenter } from './components/messaging/ScheduledChatCenter';
-import { WaTagInboxView } from './components/messaging/WaTagInboxView';
 import { CommandPaletteModal } from './components/modals/CommandPaletteModal';
-import { SettingsModal } from './components/modals/SettingsModal';
 import { MorningBentoView } from './components/morning/MorningBentoView';
-import { PhoneHubView, type PhoneCommandFeedback } from './components/phonehub/PhoneHubView';
-import { IntegrationsHubView } from './components/integrations/IntegrationsHubView';
+import type { PhoneCommandFeedback } from './components/phonehub/PhoneHubView';
 import { FocusedChatModal } from './components/watags/FocusedChatModal';
 import { Control } from './components/ui/Control';
 import { DialogPanel } from './components/ui/DialogPanel';
@@ -24,25 +16,56 @@ import { WorkspaceSection } from './components/ui/WorkspaceSection';
 import { isActiveAlarm } from './lib/alarm-state';
 import { listTaskStatuses } from './lib/task-status';
 import { apiRequest } from './lib/api-client';
-import { streamAgentReply, type AgentRequest, type AgentRequestControls } from './lib/agent-client';
+import {
+  fetchAgentRoster,
+  fetchOfficeCodeHealth,
+  retryOfficeCode,
+  startOfficeCode,
+  stopOfficeCode,
+  streamAgentReply,
+  type AgentRequest,
+  type AgentRequestControls,
+} from './lib/agent-client';
 import { ThemeProvider } from './theme/ThemeContext';
 import type {
+  AgentRosterEntry,
+  AgentStatusEvent,
   AlarmReminderItem,
   BootstrapPayload,
   NavTab,
+  OfficeCodeHealth,
+  OfficeEventNotification,
   PhoneNotificationItem,
   TaskItem,
 } from './types/llamrei';
 
 const MemoryVault = lazy(() => import('./components/memory/MemoryVault').then(({ MemoryVault }) => ({ default: MemoryVault })));
+const InboxView = lazy(() => import('./components/inbox/InboxView').then(({ InboxView }) => ({ default: InboxView })));
 const AutomationCenter = lazy(() => import('./components/automation/AutomationCenter').then(({ AutomationCenter }) => ({ default: AutomationCenter })));
-const RightLlamreiDrawer = lazy(() => import('./components/layout/RightLlamreiDrawer').then(({ RightLlamreiDrawer }) => ({ default: RightLlamreiDrawer })));
+const MediaControlsDialog = lazy(() => import('./components/media/MediaControlsDialog').then(({ MediaControlsDialog }) => ({ default: MediaControlsDialog })));
+const ClickUpWorkspaceView = lazy(() => import('./components/clickup/ClickUpWorkspaceView').then(({ ClickUpWorkspaceView }) => ({ default: ClickUpWorkspaceView })));
+const CalendarAndAlarmView = lazy(() => import('./components/alarms/CalendarAndAlarmView').then(({ CalendarAndAlarmView }) => ({ default: CalendarAndAlarmView })));
+const PhoneHubView = lazy(() => import('./components/phonehub/PhoneHubView').then(({ PhoneHubView }) => ({ default: PhoneHubView })));
+const ScheduledChatCenter = lazy(() => import('./components/messaging/ScheduledChatCenter').then(({ ScheduledChatCenter }) => ({ default: ScheduledChatCenter })));
+const WaTagInboxView = lazy(() => import('./components/messaging/WaTagInboxView').then(({ WaTagInboxView }) => ({ default: WaTagInboxView })));
 const TradingJournalView = lazy(() => import('./components/trader/TradingJournalView').then(({ TradingJournalView }) => ({ default: TradingJournalView })));
-const ResearchView = lazy(() => import('./components/research/ResearchView').then(({ ResearchView }) => ({ default: ResearchView })));
+const GoalsAndLifeOsView = lazy(() => import('./components/goals/GoalsAndLifeOsView').then(({ GoalsAndLifeOsView }) => ({ default: GoalsAndLifeOsView })));
+const StudioView = lazy(() => import('./components/studio/StudioView').then(({ StudioView }) => ({ default: StudioView })));
+const IntegrationsHubView = lazy(() => import('./components/integrations/IntegrationsHubView').then(({ IntegrationsHubView }) => ({ default: IntegrationsHubView })));
+const AcademicView = lazy(() => import('./components/academic/AcademicView').then(({ AcademicView }) => ({ default: AcademicView })));
 const FinanceView = lazy(() => import('./components/finance/FinanceView').then(({ FinanceView }) => ({ default: FinanceView })));
+const CrmView = lazy(() => import('./components/crm/CrmView').then(({ CrmView }) => ({ default: CrmView })));
+const ResearchDocsView = lazy(() => import('./components/research/ResearchDocsView').then(({ ResearchDocsView }) => ({ default: ResearchDocsView })));
+const SystemHealthView = lazy(() => import('./components/system/SystemHealthView').then(({ SystemHealthView }) => ({ default: SystemHealthView })));
+const SettingsModal = lazy(() => import('./components/modals/SettingsModal').then(({ SettingsModal }) => ({ default: SettingsModal })));
 
 function DashboardShell() {
   const [data, setData] = useState<BootstrapPayload | null>(null);
+  const [agentRoster, setAgentRoster] = useState<AgentRosterEntry[]>([]);
+  const [officeCodeHealth, setOfficeCodeHealth] = useState<OfficeCodeHealth | null>(null);
+  const [recentOfficeEvents, setRecentOfficeEvents] = useState<OfficeEventNotification[]>([]);
+  const [officeBusyAction, setOfficeBusyAction] = useState<'start' | 'stop' | 'retry' | 'health' | null>(null);
+  const [officeError, setOfficeError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<NavTab>('morning');
   const [calendarTarget, setCalendarTarget] = useState<(CalendarTarget & { request: number }) | null>(null);
   const [memoryTarget, setMemoryTarget] = useState<{ id: string; request: number }>();
@@ -66,6 +89,20 @@ function DashboardShell() {
   const [liveUpdates, setLiveUpdates] = useState(true);
   const [inboxVersion, setInboxVersion] = useState(0);
   const [automationVersion, setAutomationVersion] = useState(0);
+  const [mediaOpen, setMediaOpen] = useState(false);
+  const [activeMedia, setActiveMedia] = useState({ screen: false, camera: false });
+  const [micOptedIn, setMicOptedIn] = useState(false);
+  const [micActive, setMicActive] = useState(false);
+  const [speakingActive, setSpeakingActive] = useState(false);
+
+  const syncMediaPermissions = useCallback(async () => {
+    try {
+      const state = await apiRequest<{ permissions?: { microphone?: { optedIn?: boolean } } }>('/api/media/state');
+      setMicOptedIn(state?.permissions?.microphone?.optedIn === true);
+    } catch {
+      // ignore transient error
+    }
+  }, []);
 
   useEffect(() => {
     const query = window.matchMedia('(min-width: 1024px)');
@@ -93,13 +130,20 @@ function DashboardShell() {
     if (request < appliedBootstrap.current) return;
     appliedBootstrap.current = request;
     setData(payload);
+    if (Array.isArray(payload.agentRoster)) {
+      setAgentRoster(payload.agentRoster);
+    }
+    if (payload.officeCodeHealth) {
+      setOfficeCodeHealth(payload.officeCodeHealth);
+    }
     setBootstrapError(false);
     setRingingAlarm(payload.alarms.find((alarm) => alarm.enabled === 1 && alarm.status === 'ringing') ?? null);
   }, []);
 
   useEffect(() => {
     void loadBootstrap().catch(() => setBootstrapError(true));
-  }, [loadBootstrap]);
+    void syncMediaPermissions();
+  }, [loadBootstrap, syncMediaPermissions]);
 
   // Global Keyboard Shortcuts (Cmd+K for Command Palette, Cmd+J for Copilot)
   useEffect(() => {
@@ -131,8 +175,20 @@ function DashboardShell() {
     });
     es.addEventListener('open', () => {
       setLiveUpdates(true);
-      if (disconnected) { refresh(); refreshInbox(); refreshAutomation(); }
+      if (disconnected) { refresh(); refreshInbox(); refreshAutomation(); void syncMediaPermissions(); }
       disconnected = false;
+    });
+    es.addEventListener('media:update', (ev) => {
+      try {
+        const payload = JSON.parse((ev as MessageEvent).data) as { permissions?: { microphone?: { optedIn?: boolean } } };
+        if (payload?.permissions?.microphone) {
+          setMicOptedIn(payload.permissions.microphone.optedIn === true);
+          return;
+        }
+      } catch {
+        // fallback to full fetch
+      }
+      void syncMediaPermissions();
     });
     for (const event of ['wa:message', 'wa:imported', 'wa:status', 'wa:tag_mention', 'phone:notification', 'phone:notification_updated', 'phone:notification_dismissed', 'chat:update', 'chat:dispatched', 'composio:update']) {
       es.addEventListener(event, refreshInbox);
@@ -192,6 +248,60 @@ function DashboardShell() {
       refresh();
     });
 
+    es.addEventListener('agent:status', (ev) => {
+      try {
+        const update = JSON.parse((ev as MessageEvent).data) as AgentStatusEvent;
+        setAgentRoster((prev) => {
+          if (!prev.length) return prev;
+          return prev.map((entry) =>
+            entry.id === update.agent
+              ? {
+                  ...entry,
+                  status: update.status,
+                  activeTask: update.activeTask,
+                  currentTool: update.currentTool,
+                  updatedAt: update.updatedAt,
+                }
+              : entry,
+          );
+        });
+      } catch {
+        // ignore malformed agent:status payload
+      }
+    });
+
+    es.addEventListener('office:status', (ev) => {
+      try {
+        const patch = JSON.parse((ev as MessageEvent).data) as Partial<OfficeCodeHealth>;
+        setOfficeCodeHealth((prev) =>
+          prev
+            ? { ...prev, ...patch, ok: true }
+            : {
+                ok: true,
+                online: Boolean(patch.online),
+                url: patch.url ?? 'http://127.0.0.1:8787',
+                port: patch.port ?? 8787,
+                managedPid: patch.managedPid ?? null,
+                queuedCount: patch.queuedCount ?? 0,
+                droppedCount: patch.droppedCount ?? 0,
+                lastError: patch.lastError ?? null,
+                lastSuccessAt: patch.lastSuccessAt ?? null,
+              },
+        );
+      } catch {
+        // ignore malformed office:status payload
+      }
+    });
+
+    es.addEventListener('office:event', (ev) => {
+      try {
+        const officeEv = JSON.parse((ev as MessageEvent).data) as OfficeEventNotification;
+        setRecentOfficeEvents((prev) => [officeEv, ...prev].slice(0, 8));
+      } catch {
+        // ignore malformed office:event payload
+      }
+    });
+
     [
       'alarm:update',
       'workspace:update',
@@ -225,6 +335,20 @@ function DashboardShell() {
 
     return () => es.close();
   }, [loadBootstrap]);
+
+  useEffect(() => {
+    if (activeTab !== 'studio') return;
+    if (agentRoster.length === 0) {
+      void fetchAgentRoster()
+        .then((res) => setAgentRoster(res.agents))
+        .catch(() => undefined);
+    }
+    if (!officeCodeHealth) {
+      void fetchOfficeCodeHealth()
+        .then((health) => setOfficeCodeHealth(health))
+        .catch(() => undefined);
+    }
+  }, [activeTab, agentRoster.length, officeCodeHealth]);
 
   if (!data) {
     return (
@@ -290,6 +414,22 @@ function DashboardShell() {
     return result;
   };
 
+  const runOfficeAction = async (
+    action: 'start' | 'stop' | 'retry' | 'health',
+    fn: () => Promise<OfficeCodeHealth>,
+  ) => {
+    setOfficeBusyAction(action);
+    setOfficeError(null);
+    try {
+      const nextHealth = await fn();
+      setOfficeCodeHealth(nextHealth);
+    } catch (err) {
+      setOfficeError(err instanceof Error ? err.message : 'Gagal menghubungi endpoint OfficeCode.');
+    } finally {
+      setOfficeBusyAction(null);
+    }
+  };
+
   const prepareCopilotDraft = (prompt: string, context?: Record<string, unknown>) => {
     setPendingContext(context ?? null);
     setCopilotDraft({ prompt });
@@ -297,7 +437,6 @@ function DashboardShell() {
   };
 
   const copilot = copilotOpen ? (
-    <Suspense fallback={<p role="status" className="p-3 text-sm text-[var(--text-secondary)]">Memuat JARVIS…</p>}>
       <RightLlamreiDrawer
         messages={data.chatMessages}
         auditLogs={data.auditLogs}
@@ -305,16 +444,16 @@ function DashboardShell() {
         connectedAppsCount={connectedAppsCount}
         allowCloudContext={data.settings.ai_allow_cloud_chat_context === true}
         draft={copilotDraft}
+        activeMedia={activeMedia}
+        micOptedIn={micOptedIn}
+        onOpenMediaControls={() => setMediaOpen(true)}
+        onSpeakingChange={setSpeakingActive}
+        onListeningChange={setMicActive}
         onDraftLoaded={clearCopilotDraft}
         pendingContext={pendingContext}
         onClearContext={(expected) => setPendingContext((current) => expected && current !== expected ? current : null)}
         onSendPrompt={sendPromptToLlamrei}
         onOpenMemory={openMemory}
-        onNavigateWorkspace={(tab) => {
-          navigateTab(tab);
-          if (isCompact) setCopilotOpen(false);
-          requestAnimationFrame(() => document.getElementById('workspace-main')?.focus());
-        }}
         onOpenIntegrations={() => {
           setActiveTab('integrations');
           if (isCompact) setCopilotOpen(false);
@@ -329,7 +468,6 @@ function DashboardShell() {
           await loadBootstrap();
         }}
       />
-    </Suspense>
   ) : null;
 
   const sidebar = (
@@ -370,12 +508,14 @@ function DashboardShell() {
         nextAlarm={data.nextAlarm}
         device={data.phoneHub.devices[0] ?? null}
         baileysStatus={data.baileys}
+        mediaActive={{ mic: micActive, screen: activeMedia.screen, camera: activeMedia.camera, speaking: speakingActive }}
         isCopilotOpen={copilotOpen}
         isNavigationOpen={isCompact ? navigationOpen : desktopSidebar}
         onToggleNavigation={() => isCompact ? setNavigationOpen((open) => !open) : setDesktopSidebar((open) => !open)}
         onToggleCopilot={toggleCopilot}
         onOpenCommandPalette={() => setCmdOpen(true)}
         onOpenSettings={() => setSettingsOpen(true)}
+        onOpenMediaControls={() => setMediaOpen(true)}
         onOpenAlarms={() => data.nextAlarm
           ? openCalendarTarget({ kind: 'alarm', id: data.nextAlarm.id })
           : navigateTab('calendar')}
@@ -429,6 +569,24 @@ function DashboardShell() {
 
         {/* CENTER STAGE */}
         <main id="workspace-main" tabIndex={-1} className="workspace-main themed-scroll">
+          {(isCompact || !desktopSidebar) && (
+            <nav aria-label="Akses cepat workspace" className="mb-3 flex flex-wrap items-center gap-2">
+              <Control
+                data-tab="morning"
+                className={`${activeTab === 'morning' ? 'ds-control--primary' : 'ds-control--outline'} !h-9`}
+                onClick={() => navigateTab('morning')}
+              >
+                Ringkasan Pagi
+              </Control>
+              <Control
+                data-tab="studio"
+                className={`${activeTab === 'studio' ? 'ds-control--primary' : 'ds-control--outline'} !h-9`}
+                onClick={() => navigateTab('studio')}
+              >
+                Antigravity Studio
+              </Control>
+            </nav>
+          )}
           {activeTab === 'morning' && (
             <MorningBentoView
               kpis={data.kpis}
@@ -470,6 +628,7 @@ function DashboardShell() {
             />
           )}
 
+          <WorkspaceSection key={activeTab}>
           {activeTab === 'clickup' && (
             <ClickUpWorkspaceView
               spaces={data.workspace.spaces}
@@ -533,6 +692,10 @@ function DashboardShell() {
                 await apiRequest(`/api/calendar-alarms/events/${eventId}/move`, { method: 'PATCH', body: { startAt } });
                 await refreshAfterMutation();
               }}
+              onDeleteCalendarEvent={async (eventId) => {
+                await apiRequest(`/api/calendar-alarms/events/${encodeURIComponent(eventId)}`, { method: 'DELETE' });
+                await refreshAfterMutation();
+              }}
               onCreateAlarm={async (input) => {
                 await apiRequest('/api/calendar-alarms/alarms', { method: 'POST', body: input });
                 await refreshAfterMutation();
@@ -556,6 +719,11 @@ function DashboardShell() {
                 setRingingAlarm(null);
                 await refreshAfterMutation();
               }}
+              onDeleteAlarm={async (id) => {
+                await apiRequest(`/api/calendar-alarms/alarms/${encodeURIComponent(id)}`, { method: 'DELETE' });
+                if (ringingAlarm?.id === id) setRingingAlarm(null);
+                await refreshAfterMutation();
+              }}
               onSyncNotion={async () => {
                 const res = await apiRequest<{ note: string }>('/api/market/notion-sync', { method: 'POST', body: {} });
                 await refreshAfterMutation();
@@ -567,15 +735,6 @@ function DashboardShell() {
           {activeTab === 'knowledge' && (
             <WorkspaceSection>
               <MemoryVault key={memoryTarget?.request ?? 0} initialId={memoryTarget?.id} documents={data.workspaceDocs} onOpenDocument={setOpenDocumentId} />
-            </WorkspaceSection>
-          )}
-
-          {activeTab === 'research' && (
-            <WorkspaceSection>
-              <ResearchView documents={data.workspaceDocs} onOpenDocument={setOpenDocumentId} onDocumentSaved={(id) => {
-                void loadBootstrap().then(() => setOpenDocumentId(id))
-                  .catch(() => setToast({ text: 'Dokumen tersimpan. Muat ulang untuk membukanya.' }));
-              }} />
             </WorkspaceSection>
           )}
 
@@ -662,11 +821,8 @@ function DashboardShell() {
                 return res;
               }}
               onReconcileMobileOutbox={async (mutations) => {
-                const receipt = await apiRequest<MobileSyncReceipt>('/api/mobile-widget/reconcile', {
-                  method: 'POST', body: { mutations, acknowledgementMode: 'per_item' },
-                });
-                void loadBootstrap().catch(() => undefined);
-                return receipt;
+                await apiRequest('/api/mobile-widget/reconcile', { method: 'POST', body: { mutations } });
+                await loadBootstrap();
               }}
               onToggleTaskDone={async (task: TaskItem) => {
                 await apiRequest(`/api/workspace/tasks/${task.id}`, {
@@ -710,10 +866,12 @@ function DashboardShell() {
           )}
 
           {activeTab === 'inbox' && (
-            <InboxView contacts={data.contacts} version={inboxVersion} onOpenIntegrations={() => navigateTab('integrations')} onOpenScheduled={() => {
-              navigateTab('scheduler');
-              void loadBootstrap().catch(() => undefined);
-            }} />
+            <WorkspaceSection>
+              <InboxView contacts={data.contacts} version={inboxVersion} onOpenIntegrations={() => navigateTab('integrations')} onOpenScheduled={() => {
+                navigateTab('scheduler');
+                void loadBootstrap().catch(() => undefined);
+              }} />
+            </WorkspaceSection>
           )}
 
           {activeTab === 'automation' && (
@@ -826,27 +984,29 @@ function DashboardShell() {
           )}
 
           {activeTab === 'journal' && (
-            <WorkspaceSection>
-              <TradingJournalView
-                journal={data.tradingJournal}
-                onCreateEntry={async (input) => {
-                  await apiRequest('/api/journal', { method: 'POST', body: input });
-                  await loadBootstrap();
-                }}
-                onDeleteEntry={async (id) => {
-                  await apiRequest(`/api/journal/${id}`, { method: 'DELETE' });
-                  await loadBootstrap();
-                }}
-                onAskLlamreiPattern={prepareCopilotDraft}
-              />
-            </WorkspaceSection>
+            <TradingJournalView
+              journal={data.tradingJournal}
+              todayCheckIn={data.kpis.todayCheckIn}
+              onCreateEntry={async (input) => {
+                await apiRequest('/api/journal', { method: 'POST', body: input });
+                await loadBootstrap();
+              }}
+              onDeleteEntry={async (id) => {
+                await apiRequest(`/api/journal/${id}`, { method: 'DELETE' });
+                await loadBootstrap();
+              }}
+              onRefreshJournal={loadBootstrap}
+              onAskLlamreiPattern={prepareCopilotDraft}
+            />
           )}
 
-          {activeTab === 'finance' && (
-            <WorkspaceSection>
-              <FinanceView documents={data.workspaceDocs} onOpenDocument={setOpenDocumentId} />
-            </WorkspaceSection>
-          )}
+          {activeTab === 'academic' && <AcademicView onAskJarvis={prepareCopilotDraft} />}
+
+          {activeTab === 'finance' && <FinanceView />}
+
+          {activeTab === 'crm' && <CrmView onPrepareDraft={prepareCopilotDraft} />}
+
+          {activeTab === 'research' && <ResearchDocsView onAskJarvis={prepareCopilotDraft} />}
 
           {activeTab === 'goals' && (
             <GoalsAndLifeOsView
@@ -867,6 +1027,46 @@ function DashboardShell() {
             />
           )}
 
+          {activeTab === 'studio' && (
+            <StudioView
+              messages={data.chatMessages}
+              auditLogs={data.auditLogs}
+              aiProviders={data.aiProviders}
+              agentRoster={agentRoster}
+              officeCodeHealth={officeCodeHealth}
+              recentOfficeEvents={recentOfficeEvents}
+              officeBusyAction={officeBusyAction}
+              officeError={officeError}
+              onSendPrompt={sendPromptToLlamrei}
+              onDispatchCompleted={(res) => {
+                setData((current) => {
+                  if (!current) return current;
+                  const received = [res.userMessage, res.assistantMessage].filter(
+                    (msg) => msg && !current.chatMessages.some(({ id }) => id === msg.id),
+                  );
+                  return received.length ? { ...current, chatMessages: [...current.chatMessages, ...received] } : current;
+                });
+                void fetchAgentRoster()
+                  .then((r) => setAgentRoster(r.agents))
+                  .catch(() => undefined);
+                void refreshAfterMutation();
+              }}
+              onApproveAudit={async (auditId) => {
+                await apiRequest(`/api/agent/audit/${auditId}/approve`, { method: 'POST', body: {} });
+                await loadBootstrap();
+              }}
+              onUndoAudit={async (auditId) => {
+                await apiRequest(`/api/agent/audit/${auditId}/undo`, { method: 'POST', body: {} });
+                await loadBootstrap();
+              }}
+              onOpenMemory={openMemory}
+              onCheckOfficeHealth={() => runOfficeAction('health', fetchOfficeCodeHealth)}
+              onStartOfficeCode={() => runOfficeAction('start', startOfficeCode)}
+              onStopOfficeCode={() => runOfficeAction('stop', stopOfficeCode)}
+              onRetryOfficeCode={() => runOfficeAction('retry', retryOfficeCode)}
+            />
+          )}
+
           {activeTab === 'integrations' && (
             <IntegrationsHubView
               composio={data.composio}
@@ -875,6 +1075,9 @@ function DashboardShell() {
               onAskJarvis={prepareCopilotDraft}
             />
           )}
+
+          {activeTab === 'system' && <SystemHealthView onOpenSettings={() => setSettingsOpen(true)} />}
+          </WorkspaceSection>
         </main>
 
         {/* RIGHT JARVIS // LLAMREI CO-COMMANDER DRAWER */}
@@ -1011,27 +1214,43 @@ function DashboardShell() {
         </DialogPanel>
       )}
 
-      <SettingsModal
-        key={settingsOpen ? 'settings-open' : 'settings-closed'}
-        open={settingsOpen}
-        onClose={() => setSettingsOpen(false)}
-        settings={data.settings}
-        secretStatus={data.secretStatus}
-        aiProviders={data.aiProviders}
-        aiBudget={data.aiBudget}
-        onSaveSettings={async (patch) => {
-          await apiRequest('/api/settings', { method: 'PATCH', body: patch });
-          await refreshAfterMutation();
-        }}
-        onSaveSecret={async (key, value) => {
-          await apiRequest('/api/settings/secrets', { method: 'POST', body: { key, value } });
-          await refreshAfterMutation();
-        }}
-        onRefreshProviders={async () => {
-          await apiRequest('/api/ai/providers/refresh', { method: 'POST', body: {} });
-          await loadBootstrap();
-        }}
-      />
+      {settingsOpen && (
+        <WorkspaceSection>
+          <SettingsModal
+            key="settings-open"
+            open={settingsOpen}
+            onClose={() => setSettingsOpen(false)}
+            settings={data.settings}
+            secretStatus={data.secretStatus}
+            aiProviders={data.aiProviders}
+            aiBudget={data.aiBudget}
+            onSaveSettings={async (patch) => {
+              await apiRequest('/api/settings', { method: 'PATCH', body: patch });
+              await refreshAfterMutation();
+            }}
+            onSaveSecret={async (key, value) => {
+              await apiRequest('/api/settings/secrets', { method: 'POST', body: { key, value } });
+              await refreshAfterMutation();
+            }}
+            onRefreshProviders={async () => {
+              await apiRequest('/api/ai/providers/refresh', { method: 'POST', body: {} });
+              await loadBootstrap();
+            }}
+          />
+        </WorkspaceSection>
+      )}
+
+      {mediaOpen && (
+        <WorkspaceSection>
+          <MediaControlsDialog
+            open={mediaOpen}
+            onClose={() => setMediaOpen(false)}
+            onAttachContext={(prompt, ctx) => prepareCopilotDraft(prompt, ctx)}
+            onActiveMediaChange={setActiveMedia}
+            onPermissionsChange={(permissions) => setMicOptedIn(permissions.microphone?.optedIn === true)}
+          />
+        </WorkspaceSection>
+      )}
 
       {focusedChatJid !== null && (() => {
         const activeThread =

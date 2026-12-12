@@ -1,4 +1,5 @@
 import { getDb, todayWibIsoDate } from '../db/connection.ts';
+import { HttpBadRequestError } from '../lib/http.ts';
 import { sseBus } from '../lib/sse.ts';
 import { updateTask } from './workspace.service.ts';
 
@@ -317,4 +318,189 @@ export function applyAutoSchedulePlan(proposals: AutoScheduleProposal[]): void {
     db.exec('ROLLBACK TO apply_schedule; RELEASE apply_schedule');
     throw error;
   }
+}
+
+export function getLifeOsExtrasSnapshot(): {
+  reviews: Array<{
+    id: string;
+    period: 'daily' | 'weekly' | 'quarterly';
+    dateWib: string;
+    highlights: string;
+    blockers: string;
+    nextFocus: string;
+    createdAt: string;
+  }>;
+  customMetrics: Array<{
+    id: string;
+    name: string;
+    unit: string;
+    targetValue: number | null;
+    logs: Array<{ id: string; metricId: string; dateWib: string; value: number; note: string; createdAt: string }>;
+  }>;
+  recentCheckIns: Array<{
+    dateWib: string;
+    sleepHours: number;
+    energyLevel: number;
+    mentalState: string;
+    tiltRiskLevel: string;
+  }>;
+} {
+  const db = getDb();
+  const reviews = (
+    db.prepare('SELECT * FROM lifeos_reviews ORDER BY date_wib DESC, created_at DESC LIMIT 30').all() as Array<{
+      id: string;
+      period: 'daily' | 'weekly' | 'quarterly';
+      date_wib: string;
+      highlights: string;
+      blockers: string;
+      next_focus: string;
+      created_at: string;
+    }>
+  ).map((r) => ({
+    id: r.id,
+    period: r.period,
+    dateWib: r.date_wib,
+    highlights: r.highlights,
+    blockers: r.blockers,
+    nextFocus: r.next_focus,
+    createdAt: r.created_at,
+  }));
+
+  const metricsRaw = db.prepare('SELECT * FROM lifeos_custom_metrics ORDER BY created_at ASC').all() as Array<{
+    id: string;
+    name: string;
+    unit: string;
+    target_value: number | null;
+  }>;
+  const logsRaw = db.prepare('SELECT * FROM lifeos_metric_logs ORDER BY date_wib DESC, created_at DESC LIMIT 120').all() as Array<{
+    id: string;
+    metric_id: string;
+    date_wib: string;
+    value: number;
+    note: string;
+    created_at: string;
+  }>;
+
+  const customMetrics = metricsRaw.map((m) => ({
+    id: m.id,
+    name: m.name,
+    unit: m.unit,
+    targetValue: m.target_value,
+    logs: logsRaw
+      .filter((l) => l.metric_id === m.id)
+      .slice(0, 12)
+      .map((l) => ({
+        id: l.id,
+        metricId: l.metric_id,
+        dateWib: l.date_wib,
+        value: l.value,
+        note: l.note,
+        createdAt: l.created_at,
+      })),
+  }));
+
+  const recentCheckIns = (
+    db.prepare('SELECT date_wib, sleep_hours, energy_level, mental_state, tilt_risk_level FROM daily_checkins ORDER BY date_wib DESC LIMIT 14').all() as Array<{
+      date_wib: string;
+      sleep_hours: number;
+      energy_level: number;
+      mental_state: string;
+      tilt_risk_level: string;
+    }>
+  ).map((c) => ({
+    dateWib: c.date_wib,
+    sleepHours: c.sleep_hours,
+    energyLevel: c.energy_level,
+    mentalState: c.mental_state,
+    tiltRiskLevel: c.tilt_risk_level,
+  }));
+
+  return { reviews, customMetrics, recentCheckIns };
+}
+
+function parseValidWibDate(raw: unknown, label: string): string {
+  if (raw === undefined || raw === '') return todayWibIsoDate();
+  if (typeof raw !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+    throw new HttpBadRequestError(400, `Format tanggal ${label} harus YYYY-MM-DD.`);
+  }
+  const [y, m, d] = raw.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() + 1 !== m || dt.getUTCDate() !== d) {
+    throw new HttpBadRequestError(400, `Tanggal ${label} tidak valid secara kalender.`);
+  }
+  return raw;
+}
+
+export function createLifeOsReview(input: {
+  period: 'daily' | 'weekly' | 'quarterly';
+  dateWib?: string;
+  highlights: string;
+  blockers?: string;
+  nextFocus?: string;
+}) {
+  if (input.period !== 'daily' && input.period !== 'weekly' && input.period !== 'quarterly') {
+    throw new HttpBadRequestError(400, 'Periode review harus daily, weekly, atau quarterly.');
+  }
+  const highlights = typeof input.highlights === 'string' ? input.highlights.trim() : '';
+  if (!highlights) {
+    throw new HttpBadRequestError(400, 'Capaian utama review wajib diisi.');
+  }
+  const id = `rev_${crypto.randomUUID().slice(0, 8)}`;
+  const dateWib = parseValidWibDate(input.dateWib, 'review');
+  const now = new Date().toISOString();
+  getDb()
+    .prepare(
+      `INSERT INTO lifeos_reviews (id, period, date_wib, highlights, blockers, next_focus, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .run(
+      id,
+      input.period,
+      dateWib,
+      highlights.slice(0, 2000),
+      (input.blockers ?? '').trim().slice(0, 2000),
+      (input.nextFocus ?? '').trim().slice(0, 2000),
+      now,
+    );
+  return getLifeOsExtrasSnapshot().reviews.find((r) => r.id === id)!;
+}
+
+export function createLifeOsCustomMetric(input: { name: string; unit?: string; targetValue?: number | null }) {
+  const name = typeof input.name === 'string' ? input.name.trim() : '';
+  if (!name) throw new HttpBadRequestError(400, 'Nama metrik wajib diisi.');
+  const id = `met_${crypto.randomUUID().slice(0, 8)}`;
+  const now = new Date().toISOString();
+  const targetValue =
+    input.targetValue != null &&
+    typeof input.targetValue !== 'boolean' &&
+    !(typeof input.targetValue === 'string' && !String(input.targetValue).trim()) &&
+    Number.isFinite(Number(input.targetValue))
+      ? Number(input.targetValue)
+      : null;
+  getDb()
+    .prepare('INSERT INTO lifeos_custom_metrics (id, name, unit, target_value, created_at) VALUES (?, ?, ?, ?, ?)')
+    .run(id, name.slice(0, 80), (input.unit ?? '').trim().slice(0, 24), targetValue, now);
+  return getLifeOsExtrasSnapshot().customMetrics.find((m) => m.id === id)!;
+}
+
+export function logLifeOsCustomMetric(metricId: string, input: { value: number; dateWib?: string; note?: string }) {
+  const exists = getDb().prepare('SELECT 1 FROM lifeos_custom_metrics WHERE id = ?').get(metricId);
+  if (!exists) throw new HttpBadRequestError(404, 'Metrik kustom tidak ditemukan.');
+  if (
+    input.value === null ||
+    input.value === undefined ||
+    typeof input.value === 'boolean' ||
+    (typeof input.value === 'string' && !String(input.value).trim())
+  ) {
+    throw new HttpBadRequestError(400, 'Nilai metrik harus berupa angka.');
+  }
+  const value = Number(input.value);
+  if (!Number.isFinite(value)) throw new HttpBadRequestError(400, 'Nilai metrik harus berupa angka.');
+  const dateWib = parseValidWibDate(input.dateWib, 'metrik');
+  const id = `mlog_${crypto.randomUUID().slice(0, 8)}`;
+  const now = new Date().toISOString();
+  getDb()
+    .prepare('INSERT INTO lifeos_metric_logs (id, metric_id, date_wib, value, note, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(id, metricId, dateWib, value, (input.note ?? '').trim().slice(0, 300), now);
+  return getLifeOsExtrasSnapshot().customMetrics.find((m) => m.id === metricId)!;
 }

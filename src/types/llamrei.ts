@@ -1,10 +1,45 @@
-import type { AiProviderId } from '../../shared/ai-protocol';
-import type { TradingPerformance } from '../../shared/trading-performance';
-export type { AiProviderId } from '../../shared/ai-protocol';
+import type {
+  AgentRosterEntry,
+  AiProviderId,
+  OfficeCodeHealth,
+} from '../../shared/ai-protocol';
+import type { TradingProStats } from '../../shared/trading-calc';
+export type {
+  AgentDispatchRequest,
+  AgentDispatchResponse,
+  AgentDispatchRunSummary,
+  AgentRosterEntry,
+  AgentRuntimeStatus,
+  AgentStatusEvent,
+  AgyAgentId,
+  AiProviderId,
+  DispatchEngine,
+  DomainKey,
+  OfficeCodeHealth,
+  OfficeEventNotification,
+} from '../../shared/ai-protocol';
 
 export type ThemeId = 'tactical' | 'hybrid' | 'obsidian' | 'bento' | 'light';
 
-export type NavTab = 'morning' | 'clickup' | 'calendar' | 'knowledge' | 'research' | 'automation' | 'inbox' | 'phonehub' | 'scheduler' | 'watags' | 'journal' | 'finance' | 'goals' | 'integrations';
+export type NavTab =
+  | 'morning'
+  | 'studio'
+  | 'clickup'
+  | 'calendar'
+  | 'knowledge'
+  | 'automation'
+  | 'inbox'
+  | 'watags'
+  | 'scheduler'
+  | 'journal'
+  | 'academic'
+  | 'finance'
+  | 'crm'
+  | 'research'
+  | 'goals'
+  | 'phonehub'
+  | 'integrations'
+  | 'system';
 
 export interface AiModelOption {
   id: string;
@@ -19,6 +54,7 @@ export interface AiModelOption {
 export interface AiProviderCatalogSummary {
   activeProvider: AiProviderId;
   assistantPersona: 'jarvis' | 'llamrei';
+  antigravityCliAvailable?: boolean;
   opencodeCliAvailable: boolean;
   providers: Array<{
     id: Exclude<AiProviderId, 'auto' | 'local'>;
@@ -338,7 +374,6 @@ export interface ChatMessageItem {
   content: string;
   approval_card_json: string | null;
   source_refs_json?: string | null;
-  memory_refs_json?: string | null;
   model_used: string | null;
   created_at: string;
 }
@@ -419,29 +454,21 @@ export interface TradingJournalEntryItem {
   take_profit: number | null;
   r_multiple: number;
   pnl_usd: number;
-  pnlAvailable: boolean;
-  source: 'record' | 'example';
   outcome: 'win' | 'loss' | 'breakeven' | 'open';
   emotion: 'calm' | 'focused' | 'fomo' | 'revenge' | 'hesitant' | 'tilted';
   setup_reason: string;
   evaluation_note: string;
+  risk_usd?: number | null;
+  setup_name?: string;
+  screenshot_note?: string;
+  checklist_passed?: number;
   checkin_date_wib: string | null;
   created_at: string;
 }
 
 export interface TradingJournalState {
   entries: TradingJournalEntryItem[];
-  performance: TradingPerformance;
-  stats: {
-    totalTrades: number;
-    closedTrades: number;
-    winRatePercent: number;
-    totalR: number;
-    netPnlUsd: number;
-    calmWinRatePercent: number;
-    tiltLossCount: number;
-    patternSummary: string;
-  };
+  stats: TradingProStats;
 }
 
 export interface WorkspaceDocItem {
@@ -541,6 +568,8 @@ export interface BootstrapPayload {
     estimatedSpentUsd: number;
   };
   aiProviders: AiProviderCatalogSummary;
+  agentRoster?: AgentRosterEntry[];
+  officeCodeHealth?: OfficeCodeHealth;
   composio: ComposioState;
   waTagMentions: WaTagMentionItem[];
   taskTemplates: TaskTemplateItem[];

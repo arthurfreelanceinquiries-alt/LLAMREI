@@ -35,11 +35,58 @@ export interface UnifiedModelResult extends ModelUsage {
   attempts: ProviderAttempt[];
 }
 
+export interface AgyToolEvent {
+  id: string;
+  sessionId: string;
+  agent: string;
+  toolName: string;
+  args: Record<string, unknown>;
+  status: 'running' | 'ok' | 'error' | 'blocked';
+  detail?: string;
+  durationMs?: number;
+  timestamp: string;
+}
+
+export interface CliRunnerParams {
+  agent: string;
+  messages: UnifiedMessage[];
+  tools: UnifiedToolDef[];
+  signal: AbortSignal;
+  onDelta?: (delta: string) => void;
+  cwd?: string;
+  addDirs?: string[];
+  disableInternalCliTools?: boolean;
+  envOverrides?: Record<string, string>;
+  sessionId?: string;
+  parentSessionId?: string;
+  manageMirrorLifecycle?: boolean;
+  printTimeout?: string;
+  onToolEvent?: (ev: AgyToolEvent) => void;
+}
+
+export interface CliRunnerResult {
+  text: string;
+  toolCalls: UnifiedToolCall[];
+  promptTokens: number;
+  completionTokens: number;
+  costUsd?: number;
+}
+
+export type AntigravityCliRunner = (params: CliRunnerParams) => Promise<CliRunnerResult>;
+
+export type OpenCodeCliRunner = (
+  params: CliRunnerParams & { model?: string; opencodeBin?: string },
+) => Promise<CliRunnerResult>;
+
 export interface AiInvocationOptions {
   providerOverride?: AiProviderId;
   modelOverride?: string;
   containsPrivateContext?: boolean;
   fetchImpl?: typeof fetch;
+  cliRunner?: AntigravityCliRunner;
+  opencodeCliRunner?: OpenCodeCliRunner;
+  sessionId?: string;
+  manageMirrorLifecycle?: boolean;
   signal?: AbortSignal;
   onStart?: (provider: ModelProvider, model: string) => void;
   onDelta?: (delta: string) => void;

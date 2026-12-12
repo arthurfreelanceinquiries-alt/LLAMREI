@@ -1,4 +1,4 @@
-import type { TradingBreakdown, TradingPerformance } from '../../shared/trading-performance.ts';
+import type { EquityPoint, SessionPerformance, TradingProStats } from '../../shared/trading-calc.ts';
 import { getDb, todayWibIsoDate } from '../db/connection.ts';
 import { sseBus } from '../lib/sse.ts';
 
@@ -11,7 +11,6 @@ export const VALID_TRADE_DIRECTIONS = new Set<TradeDirection>(['buy', 'sell']);
 export const VALID_TRADE_SESSIONS = new Set<TradeSession>(['sydney', 'tokyo', 'london', 'new_york']);
 export const VALID_TRADE_OUTCOMES = new Set<TradeOutcome>(['win', 'loss', 'breakeven', 'open']);
 export const VALID_TRADE_EMOTIONS = new Set<TradeEmotion>(['calm', 'focused', 'fomo', 'revenge', 'hesitant', 'tilted']);
-const exampleIds = new Set(['jrn_1', 'jrn_2']);
 
 export interface TradingJournalEntry {
   id: string;
@@ -24,108 +23,95 @@ export interface TradingJournalEntry {
   take_profit: number | null;
   r_multiple: number;
   pnl_usd: number;
-  pnl_recorded: number | null;
   outcome: TradeOutcome;
   emotion: TradeEmotion;
   setup_reason: string;
   evaluation_note: string;
+  risk_usd: number | null;
+  setup_name: string;
+  screenshot_note: string;
+  checklist_passed: number;
   checkin_date_wib: string | null;
   created_at: string;
-  source: 'record' | 'example';
-  pnlAvailable: boolean;
 }
 
-type JournalRow = Omit<TradingJournalEntry, 'source' | 'pnlAvailable'>;
-
-function journalEntry(row: JournalRow): TradingJournalEntry {
-  const pnlAvailable = Number.isFinite(row.pnl_usd) &&
-    (row.pnl_recorded === 1 || (row.pnl_recorded === null && (row.pnl_usd !== 0 || row.outcome === 'breakeven')));
-  return { ...row, source: exampleIds.has(row.id) ? 'example' : 'record', pnlAvailable };
-}
-
-function roundTwo(value: number): number {
-  const rounded = Number(value.toFixed(2));
-  return rounded === 0 ? 0 : rounded;
-}
-
-function addResult(groups: Map<string, TradingBreakdown>, label: string, pnl: number) {
-  const group = groups.get(label) ?? { label, trades: 0, pnlUsd: 0 };
-  group.trades++;
-  group.pnlUsd += pnl;
-  groups.set(label, group);
-}
-
-function reportGroups(groups: Map<string, TradingBreakdown>): TradingBreakdown[] {
-  return [...groups.values()]
-    .sort((a, b) => b.trades - a.trades || a.label.localeCompare(b.label))
-    .map((entry) => ({ ...entry, pnlUsd: roundTwo(entry.pnlUsd) }));
-}
-
-function tradingPerformance(closed: TradingJournalEntry[], examples: number): TradingPerformance {
-  const realized = closed.filter(({ pnlAvailable }) => pnlAvailable);
-  const sessions = new Map<string, TradingBreakdown>();
-  const setups = new Map<string, TradingBreakdown>();
-  let total = 0;
-  let peak = 0;
-  let drawdown = 0;
-  let grossGain = 0;
-  let grossLoss = 0;
-  for (const entry of [...realized].reverse()) {
-    const pnl = entry.pnl_usd;
-    total += pnl;
-    peak = Math.max(peak, total);
-    drawdown = Math.max(drawdown, peak - total);
-    grossGain += Math.max(0, pnl);
-    grossLoss += Math.max(0, -pnl);
-    addResult(sessions, entry.session, pnl);
-    const setup = entry.setup_reason.trim();
-    if (setup) addResult(setups, setup, pnl);
-  }
-  return {
-    examples, realizedTrades: realized.length, incompleteTrades: closed.length - realized.length,
-    realizedPnlUsd: realized.length ? roundTwo(total) : null,
-    expectancyUsd: realized.length ? roundTwo(total / realized.length) : null,
-    profitFactor: grossLoss > 0 ? roundTwo(grossGain / grossLoss) : null,
-    maxDrawdownUsd: realized.length ? roundTwo(drawdown) : null,
-    bySession: reportGroups(sessions), bySetup: reportGroups(setups).slice(0, 8),
-  };
-}
-
-export function getTradingJournalState(): {
+export function getTradingJournalState(startingCapitalUsd?: number): {
   entries: TradingJournalEntry[];
-  performance: TradingPerformance;
-  stats: {
-    totalTrades: number;
-    closedTrades: number;
-    winRatePercent: number;
-    totalR: number;
-    netPnlUsd: number;
-    calmWinRatePercent: number;
-    tiltLossCount: number;
-    patternSummary: string;
-  };
+  stats: TradingProStats;
 } {
   const db = getDb();
   const entries = db
     .prepare('SELECT * FROM trading_journal_entries ORDER BY created_at DESC, rowid DESC')
-    .all().map((row) => journalEntry(row as unknown as JournalRow));
+    .all() as unknown as TradingJournalEntry[];
 
-  const recorded = entries.filter(({ source }) => source === 'record');
-  const closed = recorded.filter((e) => e.outcome !== 'open');
+  const closed = entries.filter((e) => e.outcome !== 'open');
   const wins = closed.filter((e) => e.outcome === 'win');
+  const losses = closed.filter((e) => e.outcome === 'loss');
   const winRatePercent = closed.length > 0 ? Math.round((wins.length / closed.length) * 100) : 0;
-  const totalR = roundTwo(recorded.reduce((acc, e) => acc + e.r_multiple, 0));
-  const netPnlUsd = roundTwo(recorded.reduce((acc, e) => acc + e.pnl_usd, 0));
+  const totalR = Math.round(entries.reduce((acc, e) => acc + e.r_multiple, 0) * 100) / 100;
+  const netPnlUsd = Math.round(entries.reduce((acc, e) => acc + e.pnl_usd, 0) * 100) / 100;
+
+  const grossProfitUsd = Math.round(closed.filter((e) => e.pnl_usd > 0).reduce((s, e) => s + e.pnl_usd, 0) * 100) / 100;
+  const grossLossUsd = Math.round(closed.filter((e) => e.pnl_usd < 0).reduce((s, e) => s + Math.abs(e.pnl_usd), 0) * 100) / 100;
+  const profitFactor = grossLossUsd > 0 ? Math.round((grossProfitUsd / grossLossUsd) * 100) / 100 : null;
+
+  const expectancyR = closed.length > 0
+    ? Math.round((closed.reduce((sum, e) => sum + e.r_multiple, 0) / closed.length) * 100) / 100
+    : null;
+  const expectancyUsd = closed.length > 0
+    ? Math.round((closed.reduce((sum, e) => sum + e.pnl_usd, 0) / closed.length) * 100) / 100
+    : null;
+
+  const chronologicalClosed = [...closed].reverse();
+  let cumPnl = 0;
+  let cumR = 0;
+  let peakPnl = 0;
+  let maxDrawdownUsd = 0;
+  const baseCap = typeof startingCapitalUsd === 'number' && Number.isFinite(startingCapitalUsd) && startingCapitalUsd > 0
+    ? startingCapitalUsd
+    : null;
+
+  const equityCurve: EquityPoint[] = chronologicalClosed.map((entry, idx) => {
+    cumPnl = Math.round((cumPnl + entry.pnl_usd) * 100) / 100;
+    cumR = Math.round((cumR + entry.r_multiple) * 100) / 100;
+    if (cumPnl > peakPnl) peakPnl = cumPnl;
+    const drawdownUsd = Math.round(Math.max(0, peakPnl - cumPnl) * 100) / 100;
+    if (drawdownUsd > maxDrawdownUsd) maxDrawdownUsd = drawdownUsd;
+    const peakEquity = baseCap !== null ? baseCap + peakPnl : null;
+    const drawdownPercent = peakEquity && peakEquity > 0 ? Math.round((drawdownUsd / peakEquity) * 10000) / 100 : null;
+    return {
+      index: idx + 1,
+      id: entry.id,
+      symbol: entry.symbol,
+      createdAt: entry.created_at,
+      cumulativePnlUsd: cumPnl,
+      cumulativeR: cumR,
+      drawdownUsd,
+      drawdownPercent,
+    };
+  });
+
+  const sessionBreakdown: SessionPerformance[] = (['sydney', 'tokyo', 'london', 'new_york'] as const).map((sess) => {
+    const sessClosed = closed.filter((e) => e.session === sess);
+    const sessWins = sessClosed.filter((e) => e.outcome === 'win').length;
+    return {
+      session: sess,
+      trades: sessClosed.length,
+      wins: sessWins,
+      winRatePercent: sessClosed.length > 0 ? Math.round((sessWins / sessClosed.length) * 100) : 0,
+      totalR: Math.round(sessClosed.reduce((s, e) => s + e.r_multiple, 0) * 100) / 100,
+      netPnlUsd: Math.round(sessClosed.reduce((s, e) => s + e.pnl_usd, 0) * 100) / 100,
+    };
+  });
 
   const calmClosed = closed.filter((e) => e.emotion === 'calm' || e.emotion === 'focused');
   const calmWins = calmClosed.filter((e) => e.outcome === 'win');
   const calmWinRatePercent = calmClosed.length > 0 ? Math.round((calmWins.length / calmClosed.length) * 100) : 0;
 
-  const tiltLosses = closed.filter(
-    (e) => e.outcome === 'loss' && (e.emotion === 'fomo' || e.emotion === 'revenge' || e.emotion === 'tilted'),
+  const tiltLosses = losses.filter(
+    (e) => e.emotion === 'fomo' || e.emotion === 'revenge' || e.emotion === 'tilted',
   );
 
-  // Check correlation with high-risk Tilt Guard check-in days
   const highTiltCheckins = new Set(
     (
       db.prepare("SELECT date_wib FROM daily_checkins WHERE tilt_risk_level = 'high'").all() as Array<{ date_wib: string }>
@@ -137,32 +123,41 @@ export function getTradingJournalState(): {
   if (closed.length === 0) {
     patternLines.push('Belum ada trade tertutup untuk dianalisis.');
   } else {
-    if (calmClosed.length) {
-      patternLines.push(`Win rate saat kondisi Calm/Focused: ${calmWinRatePercent}% (${calmWins.length}/${calmClosed.length} trade).`);
-    }
+    patternLines.push(
+      `Win rate saat kondisi Calm/Focused: ${calmWinRatePercent}% (${calmWins.length}/${calmClosed.length} trade).`,
+    );
     if (tiltLosses.length > 0) {
       patternLines.push(
-        `${tiltLosses.length} trade rugi tercatat bersama catatan emosi FOMO, Revenge, atau Tilted.`,
+        `Terdeteksi ${tiltLosses.length} kekalahan akibat emosi FOMO/Revenge/Tilted — disiplin berhenti 15 menit setelah loss.`,
       );
     }
     if (tradesOnHighTiltDays.length > 0) {
       patternLines.push(
-        `${tradesOnHighTiltDays.length} trade tertutup tercatat pada hari berstatus Tilt Guard HIGH.`,
+        `Peringatan korelasi: ${tradesOnHighTiltDays.length} trade diambil pada hari berstatus Tilt Guard HIGH.`,
       );
     }
   }
+  patternLines.push('Catatan: Ringkasan evaluasi pola historis pribadi, bukan saran investasi.');
+
   return {
     entries,
-    performance: tradingPerformance(closed, entries.length - recorded.length),
     stats: {
-      totalTrades: recorded.length,
+      totalTrades: entries.length,
       closedTrades: closed.length,
       winRatePercent,
       totalR,
       netPnlUsd,
       calmWinRatePercent,
       tiltLossCount: tiltLosses.length,
-      patternSummary: patternLines.join(' ') || 'Jurnal belum memiliki catatan check-in atau emosi untuk pola ini.',
+      expectancyR,
+      expectancyUsd,
+      profitFactor,
+      maxDrawdownUsd,
+      grossProfitUsd,
+      grossLossUsd,
+      equityCurve,
+      sessionBreakdown,
+      patternSummary: patternLines.join(' '),
     },
   };
 }
@@ -181,51 +176,205 @@ export function createTradingJournalEntry(input: {
   emotion?: TradeEmotion;
   setupReason?: string;
   evaluationNote?: string;
-  requestId?: string;
-}): { ok: boolean; entry?: TradingJournalEntry; error?: string; status?: number } {
-  if (typeof input?.symbol !== 'string' || !input.symbol.trim() || input.symbol.length > 80) return { ok: false, error: 'Isi simbol dengan maksimum 80 karakter.' };
+  riskUsd?: number | null;
+  setupName?: string;
+  screenshotNote?: string;
+  checklistPassed?: boolean;
+}): { ok: boolean; entry?: TradingJournalEntry; error?: string } {
+  if (!input.symbol?.trim()) return { ok: false, error: 'Symbol wajib diisi' };
   if (!VALID_TRADE_DIRECTIONS.has(input.direction)) return { ok: false, error: 'Direction harus buy atau sell' };
   if (!VALID_TRADE_SESSIONS.has(input.session)) return { ok: false, error: 'Session tidak valid' };
   const outcome = input.outcome ?? 'open';
   const emotion = input.emotion ?? 'calm';
   if (!VALID_TRADE_OUTCOMES.has(outcome)) return { ok: false, error: 'Outcome tidak valid' };
   if (!VALID_TRADE_EMOTIONS.has(emotion)) return { ok: false, error: 'Emotion tidak valid' };
-  const optionalNumbers = [input.exitPrice, input.stopLoss, input.takeProfit, input.rMultiple, input.pnlUsd];
-  const validNumber = (value: unknown) => (typeof value === 'number' || (typeof value === 'string' && !!value.trim())) &&
-    Number.isFinite(Number(value)) && Math.abs(Number(value)) <= 1_000_000_000_000;
-  if (!validNumber(input.entryPrice) || optionalNumbers.some((value) => value != null && !validNumber(value))) {
-    return { ok: false, error: 'Gunakan angka yang valid untuk harga, R dan PnL.' };
+
+  const entryPrice = Number(input.entryPrice);
+  const rMultiple = Number(input.rMultiple ?? 0);
+  const pnlUsd = Number(input.pnlUsd ?? 0);
+  if (!Number.isFinite(entryPrice) || entryPrice <= 0 || !Number.isFinite(rMultiple) || !Number.isFinite(pnlUsd)) {
+    return { ok: false, error: 'Harga entry (> 0), R-multiple, dan PnL harus valid' };
   }
-  const notes = [input.setupReason ?? '', input.evaluationNote ?? ''];
-  if (notes.some((value) => typeof value !== 'string' || value.length > 4000)) return { ok: false, error: 'Catatan maksimum 4.000 karakter.' };
-  if (input.requestId !== undefined && (typeof input.requestId !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(input.requestId))) {
-    return { ok: false, error: 'Identitas permintaan jurnal tidak valid.' };
-  }
+
+  const parseOptionalPrice = (val: number | null | undefined, label: string): { ok: true; value: number | null } | { ok: false; error: string } => {
+    if (val === undefined || val === null) return { ok: true, value: null };
+    const n = Number(val);
+    if (!Number.isFinite(n) || n <= 0) return { ok: false, error: `${label} harus lebih besar dari 0` };
+    return { ok: true, value: n };
+  };
+  const exitParsed = parseOptionalPrice(input.exitPrice, 'Exit price');
+  if (!exitParsed.ok) return exitParsed;
+  const slParsed = parseOptionalPrice(input.stopLoss, 'Stop loss');
+  if (!slParsed.ok) return slParsed;
+  const tpParsed = parseOptionalPrice(input.takeProfit, 'Take profit');
+  if (!tpParsed.ok) return tpParsed;
 
   const db = getDb();
-  const id = `jrn_${input.requestId ?? crypto.randomUUID()}`;
+  const id = `jrn_${crypto.randomUUID().slice(0, 8)}`;
   const today = todayWibIsoDate();
-  const price = (value: number | null | undefined) => value == null ? null : Number(value);
-  const fields = {
-    symbol: input.symbol.trim().toUpperCase(), direction: input.direction, session: input.session,
-    entry_price: Number(input.entryPrice), exit_price: price(input.exitPrice), stop_loss: price(input.stopLoss),
-    take_profit: price(input.takeProfit), r_multiple: Number(input.rMultiple ?? 0), pnl_usd: Number(input.pnlUsd ?? 0),
-    pnl_recorded: Number(input.pnlUsd != null), outcome, emotion, setup_reason: notes[0], evaluation_note: notes[1],
-  };
 
-  const result = db.prepare(
+  db.prepare(
     `INSERT INTO trading_journal_entries
-     (id, symbol, direction, session, entry_price, exit_price, stop_loss, take_profit, r_multiple, pnl_usd, pnl_recorded, outcome, emotion, setup_reason, evaluation_note, checkin_date_wib)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING`,
-  ).run(id, ...Object.values(fields), today);
+     (id, symbol, direction, session, entry_price, exit_price, stop_loss, take_profit, r_multiple, pnl_usd, outcome, emotion, setup_reason, evaluation_note, risk_usd, setup_name, screenshot_note, checklist_passed, checkin_date_wib)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(
+    id,
+    input.symbol.trim().toUpperCase(),
+    input.direction,
+    input.session,
+    entryPrice,
+    exitParsed.value,
+    slParsed.value,
+    tpParsed.value,
+    rMultiple,
+    pnlUsd,
+    outcome,
+    emotion,
+    input.setupReason ?? '',
+    input.evaluationNote ?? '',
+    input.riskUsd !== undefined && input.riskUsd !== null && Number.isFinite(Number(input.riskUsd)) ? Number(input.riskUsd) : null,
+    (input.setupName ?? '').trim().slice(0, 100),
+    (input.screenshotNote ?? '').trim().slice(0, 300),
+    input.checklistPassed ? 1 : 0,
+    today,
+  );
 
-  const row = db.prepare('SELECT * FROM trading_journal_entries WHERE id = ?').get(id) as unknown as JournalRow;
-  if (!result.changes && Object.entries(fields).some(([key, value]) => row[key as keyof typeof fields] !== value)) {
-    return { ok: false, status: 409, error: 'Permintaan jurnal sudah digunakan dengan nilai berbeda.' };
-  }
-  const entry = journalEntry(row);
-  if (result.changes) sseBus.emit('journal:update', entry);
+  const entry = db.prepare('SELECT * FROM trading_journal_entries WHERE id = ?').get(id) as unknown as TradingJournalEntry;
+  sseBus.emit('journal:update', entry);
   return { ok: true, entry };
+}
+
+function neutralizeImportedCsvText(raw: string): string {
+  const unprefixed = raw.trim().replace(/^'+/, '').trim();
+  if (!unprefixed) return '';
+  return /^[=+\-@\t\r]/.test(unprefixed) ? `'${unprefixed}` : unprefixed;
+}
+
+function journalCsvCell(val: unknown): string {
+  let str = String(val ?? '');
+  if (/^(?:\s*[=+\-@]|[\t\r])/.test(str)) {
+    str = `'${str}`;
+  }
+  return `"${str.replace(/"/g, '""')}"`;
+}
+
+export function exportTradingJournalCsv(): string {
+  const entries = getDb()
+    .prepare('SELECT * FROM trading_journal_entries ORDER BY created_at DESC, rowid DESC')
+    .all() as unknown as TradingJournalEntry[];
+  const header = [
+    'id', 'symbol', 'direction', 'session', 'entry_price', 'exit_price',
+    'r_multiple', 'pnl_usd', 'outcome', 'emotion', 'setup_name', 'setup_reason', 'created_at',
+  ];
+  const lines = [header.join(',')];
+  for (const e of entries) {
+    lines.push(
+      [
+        journalCsvCell(e.id),
+        journalCsvCell(e.symbol),
+        journalCsvCell(e.direction),
+        journalCsvCell(e.session),
+        journalCsvCell(e.entry_price),
+        journalCsvCell(e.exit_price ?? ''),
+        journalCsvCell(e.r_multiple),
+        journalCsvCell(e.pnl_usd),
+        journalCsvCell(e.outcome),
+        journalCsvCell(e.emotion),
+        journalCsvCell(e.setup_name),
+        journalCsvCell(e.setup_reason),
+        journalCsvCell(e.created_at),
+      ].join(','),
+    );
+  }
+  return lines.join('\n');
+}
+
+function parseCsvLine(line: string): string[] {
+  const cells: string[] = [];
+  let cur = '';
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    if (ch === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        cur += '"';
+        i += 1;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (ch === ',' && !inQuotes) {
+      cells.push(cur);
+      cur = '';
+    } else {
+      cur += ch;
+    }
+  }
+  cells.push(cur);
+  return cells;
+}
+
+export function importTradingJournalCsv(csvText: string): { ok: boolean; importedCount: number; skippedCount: number; error?: string } {
+  if (typeof csvText !== 'string' || !csvText.trim()) {
+    return { ok: false, importedCount: 0, skippedCount: 0, error: 'Konten CSV kosong' };
+  }
+  const lines = csvText.replace(/\r\n/g, '\n').split('\n').filter((l) => l.trim().length > 0);
+  if (lines.length < 2) {
+    return { ok: false, importedCount: 0, skippedCount: 0, error: 'CSV memerlukan header dan minimal 1 baris trade' };
+  }
+  const headers = parseCsvLine(lines[0]).map((h) => h.trim().toLowerCase());
+  const col = (name: string) => headers.indexOf(name);
+  const symbolIdx = col('symbol');
+  const dirIdx = col('direction');
+  const entryIdx = col('entry_price');
+  if (symbolIdx < 0 || dirIdx < 0 || entryIdx < 0) {
+    return { ok: false, importedCount: 0, skippedCount: 0, error: 'Header CSV wajib memiliki kolom symbol, direction, entry_price' };
+  }
+
+  let importedCount = 0;
+  let skippedCount = Math.max(0, lines.length - 201);
+  const db = getDb();
+  db.exec('SAVEPOINT import_journal_csv');
+  try {
+    for (let i = 1; i < Math.min(lines.length, 201); i += 1) {
+      const cells = parseCsvLine(lines[i]);
+      const symbol = neutralizeImportedCsvText(cells[symbolIdx] ?? '');
+      const direction = (cells[dirIdx] ?? '').trim().toLowerCase() as TradeDirection;
+      const sessionRaw = (col('session') >= 0 ? cells[col('session')] : 'london')?.trim().toLowerCase() as TradeSession;
+      const session = VALID_TRADE_SESSIONS.has(sessionRaw) ? sessionRaw : 'london';
+      const outcomeRaw = (col('outcome') >= 0 ? cells[col('outcome')] : 'open')?.trim().toLowerCase() as TradeOutcome;
+      const outcome = VALID_TRADE_OUTCOMES.has(outcomeRaw) ? outcomeRaw : 'open';
+      const emotionRaw = (col('emotion') >= 0 ? cells[col('emotion')] : 'calm')?.trim().toLowerCase() as TradeEmotion;
+      const emotion = VALID_TRADE_EMOTIONS.has(emotionRaw) ? emotionRaw : 'calm';
+      const entryPrice = Number(cells[entryIdx]);
+      const rMultiple = col('r_multiple') >= 0 ? Number(cells[col('r_multiple')] ?? 0) : 0;
+      const pnlUsd = col('pnl_usd') >= 0 ? Number(cells[col('pnl_usd')] ?? 0) : 0;
+      const setupName = col('setup_name') >= 0 ? neutralizeImportedCsvText(cells[col('setup_name')] ?? '') : '';
+
+      if (!symbol || !VALID_TRADE_DIRECTIONS.has(direction) || !Number.isFinite(entryPrice) || entryPrice <= 0) {
+        skippedCount += 1;
+        continue;
+      }
+      const created = createTradingJournalEntry({
+        symbol,
+        direction,
+        session,
+        entryPrice,
+        rMultiple: Number.isFinite(rMultiple) ? rMultiple : 0,
+        pnlUsd: Number.isFinite(pnlUsd) ? pnlUsd : 0,
+        outcome,
+        emotion,
+        setupName,
+        setupReason: 'Imported CSV',
+      });
+      if (created.ok) importedCount += 1;
+      else skippedCount += 1;
+    }
+    db.exec('RELEASE import_journal_csv');
+  } catch (err) {
+    db.exec('ROLLBACK TO import_journal_csv; RELEASE import_journal_csv');
+    return { ok: false, importedCount: 0, skippedCount, error: err instanceof Error ? err.message : 'Gagal mengimpor CSV' };
+  }
+  return { ok: true, importedCount, skippedCount };
 }
 
 export function deleteTradingJournalEntry(id: string): boolean {

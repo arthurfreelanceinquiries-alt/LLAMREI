@@ -9,13 +9,13 @@ const secretKey = /(?:api[_-]?key|auth(?:orization)?|token|password|passphrase|s
 
 export function redactAiText(text: string): string {
   return scrubPiiForLlm(text)
-    .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[EMAIL_REDACTED]')
+    .replace(/(?<![A-Z0-9._%+-])[A-Z0-9._%+-]{1,64}@(?:[A-Z0-9-]{1,63}\.)+[A-Z]{2,24}\b/gi, '[EMAIL_REDACTED]')
     .replace(/\b100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}\b/g, '[TAILSCALE_IP_REDACTED]')
     .replace(/(\b(?:otp|kode verifikasi)\b\D{0,24})\d{4,8}\b/gi, '$1[CODE_REDACTED]')
-    .replace(/\bBearer\s+[^\s,;"']+/gi, 'Bearer [REDACTED]')
-    .replace(/\b(?:sk-(?:proj-)?|gh[pousr]_|xox[baprs]-|AIza|AKIA)[A-Za-z0-9_-]{12,}\b/g, '[KEY_REDACTED]')
-    .replace(/((?:api[_ -]?key|access[_ -]?token|password|passphrase|secret|cookie)\s*["']?\s*[:=]\s*["']?)[^\s"',;}]+/gi, '$1[REDACTED]')
-    .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g, '[KEY_REDACTED]');
+    .replace(/\bBearer\s{1,8}[^\s,;"']{1,512}/gi, 'Bearer [REDACTED]')
+    .replace(/\b(?:sk-(?:proj-)?|gh[pousr]_|xox[baprs]-|AIza|AKIA)[A-Za-z0-9_-]{12,512}\b/g, '[KEY_REDACTED]')
+    .replace(/((?:api[_ -]?key|access[_ -]?token|password|passphrase|secret|cookie)\s{0,8}["']?\s{0,8}[:=]\s{0,8}["']?)[^\s"',;}]+/gi, '$1[REDACTED]')
+    .replace(/-----BEGIN [A-Z ]{0,48}PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]{0,48}PRIVATE KEY-----|$)/g, '[KEY_REDACTED]');
 }
 
 export function compactAttachment(input?: Record<string, unknown> | null): Record<string, string> | null {

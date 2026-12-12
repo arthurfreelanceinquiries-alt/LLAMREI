@@ -1,195 +1,294 @@
-import { BookOpen, Plus, ReceiptText } from 'lucide-react';
-import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { financeBooks, financeCurrencies, type FinanceBudget, type FinanceCurrency, type FinanceEntry, type FinanceReport, type FinanceScope } from '../../../shared/finance';
-import { apiErrorMessage, apiRequest } from '../../lib/api-client';
-import { formatDay, wibDateKey } from '../../lib/calendar-time';
-import type { WorkspaceDocItem } from '../../types/llamrei';
+import { CheckCircle2, Receipt, ShieldCheck, Wallet } from 'lucide-react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import type { FinanceAccountKind, FinanceSnapshot, FinanceTransactionKind } from '../../../shared/domains';
+import { apiRequest } from '../../lib/api-client';
+import { formatWibStamp } from '../../lib/calendar-time';
 import { Control } from '../ui/Control';
-import { DialogPanel } from '../ui/DialogPanel';
 
-const books = { personal: 'Pribadi', trading: 'Modal trading' };
-const entryLabels = { income: 'Pemasukan', expense: 'Pengeluaran', bill: 'Tagihan' };
-const integer = new Intl.NumberFormat('id-ID');
-type OpenForm = { type: 'entry' } | { type: 'budget'; budget?: FinanceBudget } | { type: 'record' | 'remove'; entry: FinanceEntry };
+const idr = new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 });
 
-function displayAmount(value: string | bigint, currency: FinanceCurrency): string {
-  const minor = BigInt(value);
-  const absolute = minor < 0n ? -minor : minor;
-  const major = currency === 'USD' ? absolute / 100n : absolute;
-  const cents = currency === 'USD' ? `,${(absolute % 100n).toString().padStart(2, '0')}` : '';
-  return `${minor < 0n ? '−' : ''}${currency} ${integer.format(major)}${cents}`;
-}
+export function FinanceView() {
+  const [snap, setSnap] = useState<FinanceSnapshot | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
-function editableAmount(value: string, currency: FinanceCurrency): string {
-  if (currency !== 'USD') return value;
-  const minor = BigInt(value);
-  return `${minor / 100n}.${(minor % 100n).toString().padStart(2, '0')}`;
-}
+  // Account form
+  const [accName, setAccName] = useState('');
+  const [accKind, setAccKind] = useState<FinanceAccountKind>('bank');
+  const [accBalance, setAccBalance] = useState('0');
 
-export function FinanceView({ documents, onOpenDocument }: { documents: WorkspaceDocItem[]; onOpenDocument: (id: string) => void }) {
-  const [scope, setScope] = useState<FinanceScope>(() => ({ book: 'personal', currency: 'IDR', month: wibDateKey().slice(0, 7) }));
-  const [report, setReport] = useState<FinanceReport>();
-  const [revision, setRevision] = useState(0);
-  const [error, setError] = useState('');
-  const [form, setForm] = useState<OpenForm>();
-  const current = report?.book === scope.book && report.currency === scope.currency && report.month === scope.month ? report : undefined;
-  const currency = scope.currency;
+  // Tx form
+  const [txAccountId, setTxAccountId] = useState('');
+  const [txKind, setTxKind] = useState<FinanceTransactionKind>('expense');
+  const [txCategory, setTxCategory] = useState('Konsumsi');
+  const [txAmount, setTxAmount] = useState('');
+  const [txDesc, setTxDesc] = useState('');
+
+  // Budget & Bill
+  const [budCat, setBudCat] = useState('Konsumsi');
+  const [budLimit, setBudLimit] = useState('');
+  const [billTitle, setBillTitle] = useState('');
+  const [billAmount, setBillAmount] = useState('');
+  const [billDue, setBillDue] = useState('');
+
+  const load = useCallback(async () => {
+    try {
+      const next = await apiRequest<FinanceSnapshot>('/api/finance');
+      setSnap(next);
+      if (!txAccountId && next.accounts[0]) setTxAccountId(next.accounts[0].id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal memuat data keuangan.');
+    }
+  }, [txAccountId]);
 
   useEffect(() => {
-    const request = new AbortController();
-    const query = new URLSearchParams({ ...scope });
-    setError('');
-    void apiRequest<FinanceReport>(`/api/finance?${query}`, { signal: request.signal })
-      .then((result) => { if (!request.signal.aborted) setReport(result); })
-      .catch((error) => { if (!request.signal.aborted) setError(apiErrorMessage(error, 'Ringkasan keuangan belum dapat dimuat.')); });
-    return () => request.abort();
-  }, [scope, revision]);
+    void load();
+  }, [load]);
 
-  const amounts = current ? [
-    ['Pemasukan tercatat', current.incomeMinor], ['Pengeluaran tercatat', current.expenseMinor],
-    ['Arus kas bersih', current.netMinor], ['Tagihan belum tercatat', current.plannedMinor],
-  ] : [];
-  return <div className="mx-auto min-w-0 max-w-[90rem] space-y-4">
-    <header className="flex flex-wrap items-end justify-between gap-3">
-      <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">Keuangan</h1>
-      <Control className="ds-control--primary" onClick={() => setForm({ type: 'entry' })}><Plus aria-hidden="true" /> Catatan baru</Control>
-    </header>
-    <div className="themed-card grid gap-2 p-3 sm:grid-cols-3">
-      <label className="ds-label">Buku<select className="ds-field" value={scope.book} onChange={(event) => setScope({ ...scope, book: event.target.value as FinanceScope['book'] })}>
-        {financeBooks.map((key) => <option key={key} value={key}>{books[key]}</option>)}
-      </select></label>
-      <label className="ds-label">Mata uang<select className="ds-field" value={currency} onChange={(event) => setScope({ ...scope, currency: event.target.value as FinanceCurrency })}>
-        {financeCurrencies.map((key) => <option key={key} value={key}>{key}</option>)}
-      </select></label>
-      <label className="ds-label">Bulan (WIB)<input className="ds-field" type="month" value={scope.month} onChange={(event) => {
-        if (event.target.value) setScope({ ...scope, month: event.target.value });
-      }} /></label>
-    </div>
-    {error && <p className="ds-note" role="alert">{error} <Control onClick={() => setRevision((value) => value + 1)}>Muat ulang</Control></p>}
-    {!current && !error && <p role="status" className="text-sm text-[var(--text-secondary)]">Memuat buku keuangan…</p>}
-    {current && <>
-      <section aria-label="Arus kas" className="themed-card space-y-2 p-3 sm:p-4">
-        <h2 className="font-semibold">Arus kas</h2>
-        <dl className="grid grid-cols-2 gap-2 lg:grid-cols-4">
-          {amounts.map(([label, value]) => <div key={label} className="min-w-0 rounded-lg bg-[var(--bg-elevated)] p-2.5">
-            <dt className="text-xs text-[var(--text-secondary)]">{label}</dt>
-            <dd className="text-base font-semibold tabular-nums [overflow-wrap:anywhere]">{displayAmount(value, currency)}</dd>
-          </div>)}
-        </dl>
-      </section>
-      <section aria-label="Anggaran kategori" className="themed-card space-y-2 p-3 sm:p-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="font-semibold">Anggaran kategori</h2>
-          <Control className="ds-control--outline" onClick={() => setForm({ type: 'budget' })}>Atur anggaran</Control>
-        </div>
-        {!current.budgets.length && <p className="text-sm text-[var(--text-secondary)]">Belum ada anggaran untuk bulan dan buku ini.</p>}
-        <ul className="grid gap-2 md:grid-cols-2">{current.budgets.map((budget) => {
-          const limit = BigInt(budget.amountMinor);
-          const spent = BigInt(budget.spentMinor);
-          const over = spent > limit;
-          const percent = over ? 100 : limit > 0n ? Number(spent * 100n / limit) : 0;
-          return <li key={budget.category} className="min-w-0 rounded-lg bg-[var(--bg-elevated)] p-2.5 [overflow-wrap:anywhere]">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="font-medium">{budget.category}</p>
-              <Control onClick={() => setForm({ type: 'budget', budget })}>Edit <span className="sr-only">anggaran {budget.category}</span></Control>
-            </div>
-            <p className="text-sm text-[var(--text-secondary)]">{displayAmount(spent, currency)} dari {displayAmount(limit, currency)}</p>
-            <progress aria-label={`Pemakaian anggaran ${budget.category}`} value={percent} max={100} className="h-2 w-full"
-              style={{ accentColor: over ? 'var(--danger)' : 'var(--accent)' }} />
-            <p className={`text-sm ${over ? 'text-[var(--danger)]' : 'text-[var(--text-secondary)]'}`}>{over ? 'Melebihi' : 'Sisa'} {displayAmount(over ? spent - limit : limit - spent, currency)}</p>
-          </li>;
-        })}</ul>
-      </section>
-      <section aria-label="Catatan buku" className="space-y-2">
-        <h2 className="font-semibold">Catatan bulan ini</h2>
-        {!current.entries.length && <p className="themed-card p-3 text-sm text-[var(--text-secondary)]">Belum ada catatan untuk buku dan mata uang ini.</p>}
-        {current.entries.map((entry) => <article key={entry.id} aria-label={entry.category} className="themed-card space-y-2 p-3 [overflow-wrap:anywhere]">
-          <div className="flex flex-wrap justify-between gap-2">
-            <div><h3 className="font-semibold">{entry.category}</h3>
-              <p className="text-sm text-[var(--text-secondary)]">{entryLabels[entry.kind]} · {entry.state === 'planned' ? 'Jatuh tempo' : 'Tercatat'} {formatDay(entry.recordedOn)}</p>
-            </div>
-            <p className="font-semibold tabular-nums">{displayAmount(entry.amountMinor, currency)}</p>
-          </div>
-          {entry.note && <p className="whitespace-pre-wrap text-sm text-[var(--text-secondary)]">{entry.note}</p>}
-          <div className="flex flex-wrap gap-1">
-            {entry.document && <Control onClick={() => onOpenDocument(entry.document!.id)}><BookOpen aria-hidden="true" /> {entry.document.title}</Control>}
-            {entry.state === 'planned' && <Control className="ds-control--outline" onClick={() => setForm({ type: 'record', entry })}>Catat sebagai pengeluaran</Control>}
-            <Control onClick={() => setForm({ type: 'remove', entry })}>Hapus catatan</Control>
-          </div>
-        </article>)}
-      </section>
-    </>}
-    {form && <FinanceForm form={form} scope={scope} documents={documents} onClose={() => setForm(undefined)} onSaved={() => { setForm(undefined); setRevision((value) => value + 1); }} />}
-  </div>;
-}
-
-function FinanceForm({ form, scope, documents, onClose, onSaved }: {
-  form: OpenForm; scope: FinanceScope; documents: WorkspaceDocItem[]; onClose: () => void; onSaved: () => void;
-}) {
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [kind, setKind] = useState<FinanceEntry['kind']>('expense');
-  const requestId = useRef<string | null>(null);
-  const label = form.type === 'entry' ? 'Catatan keuangan baru' : form.type === 'budget' ? 'Anggaran kategori'
-    : form.type === 'record' ? 'Catat pengeluaran tagihan' : 'Hapus catatan keuangan';
-  const today = wibDateKey();
-  const defaultDate = today.startsWith(scope.month) ? today : `${scope.month}-01`;
-
-  async function save(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (busy) return;
-    const inputs = new FormData(event.currentTarget);
-    const fields = (name: string) => String(inputs.get(name) ?? '');
-    setBusy(true);
-    setError('');
+  async function addAccount(e: FormEvent) {
+    e.preventDefault();
+    setError(null);
     try {
-      if (form.type === 'entry') {
-        requestId.current ??= crypto.randomUUID();
-        await apiRequest('/api/finance/entries', { method: 'POST', body: {
-          ...scope, requestId: requestId.current, kind, category: fields('category'), amount: fields('amount'),
-          date: fields('date'), note: fields('note'), documentId: fields('document') || null,
-        } });
-      } else if (form.type === 'budget') {
-        await apiRequest('/api/finance/budgets', { method: 'POST', body: { ...scope, category: fields('category'), amount: fields('amount') } });
-      } else {
-        const url = `/api/finance/entries/${form.entry.id}`;
-        if (form.type === 'record') await apiRequest(url + '/record', { method: 'POST', body: { date: fields('date') } });
-        else await apiRequest(url, { method: 'DELETE' });
-      }
-      onSaved();
-    } catch (error) { setError(apiErrorMessage(error, 'Perubahan belum dapat disimpan.')); }
-    finally { setBusy(false); }
+      await apiRequest('/api/finance/accounts', {
+        method: 'POST',
+        body: { name: accName.trim(), kind: accKind, balance: Number(accBalance) || 0 },
+      });
+      setAccName('');
+      setAccBalance('0');
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal menambah akun.');
+    }
   }
-  return <DialogPanel label={label} role={form.type === 'remove' ? 'alertdialog' : undefined} className="workspace-form-dialog" onClose={() => { if (!busy) onClose(); }}>
-    <form className="space-y-3 p-4 sm:p-5" onSubmit={(event) => void save(event)} onChange={() => { requestId.current = null; }}>
-      <h2 className="text-lg font-semibold">{label}</h2>
-      <p className="text-sm text-[var(--text-secondary)]">{books[scope.book]} · {scope.currency} · {scope.month}</p>
-      <fieldset disabled={busy} className="min-w-0 space-y-2">
-        {form.type === 'entry' && <label className="ds-label">Jenis catatan<select className="ds-field" value={kind} onChange={(event) => setKind(event.target.value as FinanceEntry['kind'])}>
-          {Object.entries(entryLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-        </select></label>}
-        {(form.type === 'entry' || form.type === 'budget') && <>
-          <label className="ds-label">Kategori<input className="ds-field" name="category" required maxLength={100} defaultValue={form.type === 'budget' ? form.budget?.category : undefined} readOnly={form.type === 'budget' && Boolean(form.budget)} /></label>
-          <label className="ds-label">Nominal ({scope.currency})<input className="ds-field" name="amount" inputMode={scope.currency === 'USD' ? 'decimal' : 'numeric'} required maxLength={15}
-            defaultValue={form.type === 'budget' && form.budget ? editableAmount(form.budget.amountMinor, scope.currency) : undefined} /></label>
-        </>}
-        {form.type === 'entry' && <>
-          <label className="ds-label">{kind === 'bill' ? 'Jatuh tempo (WIB)' : 'Tanggal catatan (WIB)'}<input type="date" className="ds-field" name="date" defaultValue={defaultDate} required /></label>
-          <label className="ds-label">Dokumen bukti<select className="ds-field" name="document">
-            <option value="">Tanpa dokumen</option>{documents.map(({ id, title }) => <option key={id} value={id}>{title}</option>)}
-          </select></label>
-          <label className="ds-label">Catatan<textarea className="ds-field resize-y" rows={2} name="note" maxLength={2000} /></label>
-        </>}
-        {(form.type === 'record' || form.type === 'remove') && <p className="flex items-center gap-2 text-sm [overflow-wrap:anywhere]">
-          <ReceiptText size={18} className="shrink-0" aria-hidden="true" /> {form.entry.category} · {displayAmount(form.entry.amountMinor, scope.currency)}
-        </p>}
-        {form.type === 'record' && <label className="ds-label">Tanggal pengeluaran (WIB)<input type="date" className="ds-field" name="date" defaultValue={today} required /></label>}
-      </fieldset>
-      {error && <p className="ds-note" role="alert">{error}</p>}
-      <div className="flex flex-wrap justify-end gap-2">
-        <Control onClick={onClose} disabled={busy}>Batal</Control>
-        <Control type="submit" className="ds-control--primary" disabled={busy}>{busy ? 'Memproses…' : form.type === 'remove' ? 'Hapus catatan' : 'Simpan catatan'}</Control>
+
+  async function addTransaction(e: FormEvent) {
+    e.preventDefault();
+    setError(null);
+    try {
+      await apiRequest('/api/finance/transactions', {
+        method: 'POST',
+        body: {
+          accountId: txAccountId || snap?.accounts[0]?.id,
+          kind: txKind,
+          category: txCategory.trim(),
+          amount: Number(txAmount),
+          description: txDesc.trim(),
+        },
+      });
+      setTxAmount('');
+      setTxDesc('');
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal menyimpan transaksi.');
+    }
+  }
+
+  return (
+    <div className="mx-auto max-w-[92rem] space-y-4">
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-subtle)] pb-3">
+        <div>
+          <p className="text-xs font-mono-num font-semibold text-[var(--accent)]">PERSONAL FINANCE · BUKU BESAR READ-ONLY & ISOLASI MODAL TRADING</p>
+          <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">Keuangan Pribadi & Anggaran</h1>
+          <p className="mt-1 flex items-center gap-1.5 text-xs text-[var(--text-secondary)]">
+            <ShieldCheck aria-hidden="true" className="size-4 text-[var(--success)]" />
+            Pencatatan lokal saja (tanpa koneksi transfer bank otomatis). Saldo hidup harian dipisahkan dari modal trading.
+          </p>
+        </div>
+      </header>
+
+      {error && <p role="alert" className="ds-note">{error}</p>}
+
+      {snap && (
+        <section className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+          <div className="themed-card p-3">
+            <p className="text-xs text-[var(--text-secondary)]">Saldo Hidup (Non-Trading)</p>
+            <p className="font-mono-num text-lg font-bold text-[var(--accent)]">{idr.format(snap.livingLiquidBalance)}</p>
+          </div>
+          <div className="themed-card p-3">
+            <p className="text-xs text-[var(--text-secondary)]">Modal Trading Terpisah</p>
+            <p className="font-mono-num text-lg font-bold text-[var(--warning)]">{snap.tradingCapitalBalance.toLocaleString('en-US')}</p>
+          </div>
+          <div className="themed-card p-3">
+            <p className="text-xs text-[var(--text-secondary)]">Pemasukan ({snap.monthWib})</p>
+            <p className="font-mono-num text-lg font-bold text-[var(--success)]">{idr.format(snap.monthlyIncome)}</p>
+          </div>
+          <div className="themed-card p-3">
+            <p className="text-xs text-[var(--text-secondary)]">Pengeluaran ({snap.monthWib})</p>
+            <p className="font-mono-num text-lg font-bold text-[var(--danger)]">{idr.format(snap.monthlyExpense)}</p>
+          </div>
+          <div className="themed-card p-3">
+            <p className="text-xs text-[var(--text-secondary)]">Arus Kas Bersih</p>
+            <p className="font-mono-num text-lg font-bold">{idr.format(snap.monthlyNetCashFlow)}</p>
+          </div>
+        </section>
+      )}
+
+      <div className="grid gap-4 lg:grid-cols-12">
+        {/* Accounts + Budgets */}
+        <section className="space-y-4 lg:col-span-5">
+          <form onSubmit={(e) => void addAccount(e)} className="themed-card space-y-2 p-4">
+            <h2 className="flex items-center gap-2 text-base font-semibold"><Wallet aria-hidden="true" className="size-4 text-[var(--accent)]" /> Akun Keuangan</h2>
+            <div className="grid grid-cols-2 gap-2">
+              <label className="ds-label col-span-2">Nama Akun<input className="ds-field" value={accName} onChange={(e) => setAccName(e.target.value)} placeholder="BCA / Tunai / Broker" /></label>
+              <label className="ds-label">Jenis
+                <select className="ds-field" value={accKind} onChange={(e) => setAccKind(e.target.value as FinanceAccountKind)}>
+                  <option value="bank">Bank Harian</option>
+                  <option value="cash">Tunai</option>
+                  <option value="ewallet">E-Wallet</option>
+                  <option value="savings">Tabungan</option>
+                  <option value="trading_capital">Modal Trading (Terisolasi)</option>
+                </select>
+              </label>
+              <label className="ds-label">Saldo Awal<input className="ds-field font-mono-num" type="number" step="any" value={accBalance} onChange={(e) => setAccBalance(e.target.value)} /></label>
+            </div>
+            <Control type="submit" className="ds-control--primary" disabled={!accName.trim()}>Tambah Akun</Control>
+            <ul className="space-y-1.5 pt-2 text-xs">
+              {(snap?.accounts ?? []).map((a) => (
+                <li key={a.id} className="flex items-center justify-between rounded-lg bg-[var(--bg-elevated)] px-3 py-2">
+                  <span>{a.name} {a.isTradingCapital ? '· [MODAL TRADING]' : ''}</span>
+                  <span className="font-mono-num font-semibold">{a.currency} {a.balance.toLocaleString('id-ID')}</span>
+                </li>
+              ))}
+            </ul>
+          </form>
+
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setError(null);
+              try {
+                await apiRequest('/api/finance/budgets', { method: 'POST', body: { category: budCat.trim(), limitAmount: Number(budLimit) || 0 } });
+                setBudLimit('');
+                await load();
+              } catch (err) {
+                setError((err as Error).message);
+              }
+            }}
+            className="themed-card space-y-2 p-4"
+          >
+            <h2 className="text-base font-semibold">Anggaran Bulanan</h2>
+            <div className="grid grid-cols-2 gap-2">
+              <label className="ds-label">Kategori<input className="ds-field" value={budCat} onChange={(e) => setBudCat(e.target.value)} /></label>
+              <label className="ds-label">Batas (IDR)<input className="ds-field font-mono-num" type="number" min="0" value={budLimit} onChange={(e) => setBudLimit(e.target.value)} /></label>
+            </div>
+            <Control type="submit" className="ds-control--outline" disabled={!budCat.trim() || !budLimit.trim()}>Simpan Batas Anggaran</Control>
+            <div className="space-y-2 pt-2">
+              {(snap?.budgets ?? []).map((b) => (
+                <div key={b.id} className="space-y-1 rounded-lg bg-[var(--bg-elevated)] p-2.5 text-xs">
+                  <div className="flex justify-between font-mono-num">
+                    <span className="font-semibold">{b.category}</span>
+                    <span>{idr.format(b.spentAmount)} / {idr.format(b.limitAmount)} ({b.utilizationPercent ?? 0}%)</span>
+                  </div>
+                  <div className="h-1.5 overflow-hidden rounded-full bg-[var(--bg-void)]">
+                    <div
+                      className="h-full rounded-full"
+                      style={{
+                        width: `${Math.min(100, b.utilizationPercent ?? 0)}%`,
+                        background: (b.utilizationPercent ?? 0) > 100 ? 'var(--danger)' : 'var(--accent)',
+                      }}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+          </form>
+        </section>
+
+        {/* Transactions + Bills */}
+        <section className="space-y-4 lg:col-span-7">
+          <form onSubmit={(e) => void addTransaction(e)} className="themed-card space-y-2 p-4">
+            <h2 className="flex items-center gap-2 text-base font-semibold"><Receipt aria-hidden="true" className="size-4 text-[var(--accent)]" /> Catat Arus Kas</h2>
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              <label className="ds-label col-span-2">Akun
+                <select className="ds-field" value={txAccountId} onChange={(e) => setTxAccountId(e.target.value)}>
+                  {(snap?.accounts ?? []).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+                </select>
+              </label>
+              <label className="ds-label">Jenis
+                <select className="ds-field" value={txKind} onChange={(e) => setTxKind(e.target.value as FinanceTransactionKind)}>
+                  <option value="expense">Pengeluaran</option>
+                  <option value="income">Pemasukan</option>
+                  <option value="transfer">Transfer</option>
+                </select>
+              </label>
+              <label className="ds-label">Nominal<input className="ds-field font-mono-num" type="number" min="0" step="any" value={txAmount} onChange={(e) => setTxAmount(e.target.value)} /></label>
+              <label className="ds-label">Kategori<input className="ds-field" value={txCategory} onChange={(e) => setTxCategory(e.target.value)} /></label>
+              <label className="ds-label col-span-3">Keterangan / Ref Struk<input className="ds-field" value={txDesc} onChange={(e) => setTxDesc(e.target.value)} /></label>
+            </div>
+            <Control type="submit" className="ds-control--primary" disabled={!snap?.accounts.length || !txAmount.trim()}>Simpan Transaksi</Control>
+          </form>
+
+          <section className="themed-card space-y-2 p-4">
+            <h2 className="text-base font-semibold">Tagihan Mendatang</h2>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!billTitle.trim() || !billDue) return;
+                setError(null);
+                try {
+                  await apiRequest('/api/finance/bills', {
+                    method: 'POST',
+                    body: { title: billTitle.trim(), amount: Number(billAmount) || 0, dueAt: new Date(billDue).toISOString() },
+                  });
+                  setBillTitle('');
+                  setBillAmount('');
+                  setBillDue('');
+                  await load();
+                } catch (err) {
+                  setError((err as Error).message);
+                }
+              }}
+              className="grid grid-cols-1 gap-2 sm:grid-cols-4"
+            >
+              <input aria-label="Judul tagihan" className="ds-field sm:col-span-2" placeholder="Internet / Kos / Listrik" value={billTitle} onChange={(e) => setBillTitle(e.target.value)} />
+              <input aria-label="Nominal tagihan" className="ds-field font-mono-num" type="number" min="0" placeholder="Nominal" value={billAmount} onChange={(e) => setBillAmount(e.target.value)} />
+              <input aria-label="Jatuh tempo tagihan" className="ds-field" type="date" value={billDue} onChange={(e) => setBillDue(e.target.value)} />
+              <Control type="submit" className="ds-control--outline sm:col-span-4" disabled={!billTitle.trim() || !billDue}>Tambah Tagihan</Control>
+            </form>
+            <div className="space-y-1.5 text-xs">
+              {(snap?.bills ?? []).map((bill) => (
+                <div key={bill.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[var(--bg-elevated)] px-3 py-2">
+                  <div>
+                    <p className="font-semibold">{bill.title} · {idr.format(bill.amount)}</p>
+                    <p className="text-[var(--text-secondary)]">Jatuh tempo {formatWibStamp(bill.dueAt)}</p>
+                  </div>
+                  <Control
+                    className="ds-control--outline"
+                    disabled={bill.status === 'paid'}
+                    onClick={async () => {
+                      setError(null);
+                      try {
+                        await apiRequest(`/api/finance/bills/${bill.id}/status`, { method: 'PATCH', body: { status: 'paid' } });
+                        await load();
+                      } catch (err) {
+                        setError((err as Error).message);
+                      }
+                    }}
+                  >
+                    <CheckCircle2 aria-hidden="true" /> {bill.status === 'paid' ? 'Lunas' : 'Tandai Lunas'}
+                  </Control>
+                </div>
+              ))}
+            </div>
+          </section>
+
+          <section className="themed-card space-y-2 p-4">
+            <h2 className="text-base font-semibold">Riwayat Transaksi ({snap?.transactions.length ?? 0})</h2>
+            <div className="space-y-1.5 text-xs">
+              {(snap?.transactions ?? []).slice(0, 15).map((tx) => (
+                <div key={tx.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[var(--bg-elevated)] px-3 py-2">
+                  <div>
+                    <p className="font-semibold">{tx.category} · {tx.accountName}</p>
+                    {tx.description && <p className="text-[var(--text-secondary)]">{tx.description}</p>}
+                  </div>
+                  <span className={`font-mono-num font-bold ${tx.kind === 'income' ? 'text-[var(--success)]' : 'text-[var(--danger)]'}`}>
+                    {tx.kind === 'income' ? '+' : '-'}{tx.amount.toLocaleString('id-ID')}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </section>
+        </section>
       </div>
-    </form>
-  </DialogPanel>;
+    </div>
+  );
 }
