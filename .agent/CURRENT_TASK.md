@@ -3,11 +3,11 @@
 Status: done
 Issue: none
 Branch: feat/antigravity-studio
-Title: Antigravity Studio, OfficeCode 6-Room Mirror & Hybrid OpenCode Dual-Engine
+Title: LLAMREI Ascension Phases 08–11, OfficeCode Sync, Local Auto-Exec & Calendar/Alarm Delete PR -> main
 
 ## Objective
 
-Antigravity Studio (F0–F6), embedded 6-room OfficeCode (`OFFICECODE_MIRROR_ONLY=1`), coordinator `@llamrei` planning choreography, `[RECENT STUDIO CONTEXT]`, Hybrid Dual-Engine `$0` failover (`antigravity_cli` -> `opencode_cli`), safe desktop `open_web_url` Approval Card, `trading` HOLD explicit opt-in guard, responsive Activity center CSS, and scoped commits on `feat/antigravity-studio` are complete and verified (`107/107` tests + `typecheck` + `build`).
+All local Ascension Phases 08–11, OfficeCode motion speed & Antigravity Desktop IDE watcher (`antigravity-ide-watcher.service.ts`), opted-in `ai_auto_execute_local_actions` + `yt` shortcut, searchable `list_calendar_and_alarms`, atomic `delete_calendar_and_alarms` + Undo, `DELETE /api/calendar-alarms/{events,alarms}/:id`, UI delete controls, and updated project/Obsidian docs are verified (`131/131` server tests, `typecheck`, `build`, `verify-backup-restore`, `verify-ui-e2e`, `e2e-browser-check`) and prepared on `feat/antigravity-studio` for Pull Request to `main`.
 
 ## Scope
 
