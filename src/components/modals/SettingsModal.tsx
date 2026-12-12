@@ -66,6 +66,7 @@ function initialPreferences(settings: Props['settings'], theme: ThemeId) {
     ai_monthly_budget_usd: String(settings.ai_monthly_budget_usd ?? 10),
     allow_antigravity_cli_fallback: settings.allow_antigravity_cli_fallback === true,
     allow_opencode_cli_fallback: settings.allow_opencode_cli_fallback === true,
+    ai_auto_execute_local_actions: settings.ai_auto_execute_local_actions === true,
     paid_billing_verified: settings.paid_billing_verified === true,
     ai_allow_cloud_chat_context: settings.ai_allow_cloud_chat_context === true,
     notion_database_id: String(read('notion_database_id', '')),
@@ -230,6 +231,19 @@ export function SettingsModal({
               </div>
               <label className="flex min-h-11 items-center gap-2 text-sm"><input type="checkbox" checked={draft.allow_antigravity_cli_fallback} onChange={(event) => update('allow_antigravity_cli_fallback', event.target.checked)} /> Izinkan Antigravity CLI (agy) sebagai cadangan utama di mode Otomatis</label>
               <label className="flex min-h-11 items-center gap-2 text-sm"><input type="checkbox" checked={draft.allow_opencode_cli_fallback} onChange={(event) => update('allow_opencode_cli_fallback', event.target.checked)} /> Izinkan cadangan OpenCode CLI setelah harga terverifikasi</label>
+              <div className="themed-card space-y-1.5 p-3">
+                <label className="flex min-h-11 items-center gap-2 text-sm font-medium">
+                  <input
+                    type="checkbox"
+                    checked={draft.ai_auto_execute_local_actions}
+                    onChange={(event) => update('ai_auto_execute_local_actions', event.target.checked)}
+                  />
+                  Jalankan aksi lokal aman otomatis tanpa Approval Card
+                </label>
+                <p className="text-xs text-[var(--text-secondary)]">
+                  Mengizinkan Llamrei langsung membuka URL HTTPS valid / YouTube / Google, membuat tugas ClickUp lokal, memasang alarm, dan auto-schedule tanpa menunggu klik Setujui (tetap tercatat di log &amp; mendukung Undo). Kirim WhatsApp/Telegram, tool tulis Composio, kontrol HP NectarLink, dan aksi dari dokumen/web eksternal tetap selalu meminta Approval Card.
+                </p>
+              </div>
             </>
           )}
 

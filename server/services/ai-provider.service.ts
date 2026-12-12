@@ -103,6 +103,7 @@ export function getAiSettingsSnapshot(): {
   allowCloudChatContext: boolean;
   allowCliFallback: boolean;
   allowAntigravityCliFallback: boolean;
+  autoExecuteLocalActions: boolean;
   fallbackChain: ModelProvider[];
 } {
   const rawProvider = readSetting<string>('ai_provider', 'auto');
@@ -139,6 +140,7 @@ export function getAiSettingsSnapshot(): {
     allowCloudChatContext: readSetting<boolean>('ai_allow_cloud_chat_context', false) === true,
     allowCliFallback: Boolean(readSetting<boolean>('allow_opencode_cli_fallback', false)),
     allowAntigravityCliFallback: Boolean(readSetting<boolean>('allow_antigravity_cli_fallback', false)),
+    autoExecuteLocalActions: readSetting<boolean>('ai_auto_execute_local_actions', false) === true,
     fallbackChain: fallbackChain.length > 0 ? [...new Set(fallbackChain)] : defaultChain,
   };
 }

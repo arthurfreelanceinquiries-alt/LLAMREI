@@ -4,18 +4,21 @@ import http from 'node:http';
 import test from 'node:test';
 import { closeDb, initDatabase } from '../db/connection.ts';
 import { sseBus } from '../lib/sse.ts';
-import { handleLlamreiPrompt } from '../services/llamrei-agent.service.ts';
+import { approveAuditAction, handleLlamreiPrompt } from '../services/llamrei-agent.service.ts';
 import {
   checkOfficeCodeHealth,
   configureOfficeCodeBridgeForTests,
   enqueueMirrorEvent,
+  finishMirrorSession,
   flushMirrorQueue,
   getBridgeStatus,
   mapAuditToMirrorEvent,
   mapToolEventToMirrorEvent,
+  mapToolNameToActivity,
   postMirrorEvent,
   rewriteOfficeCodeHtml,
   rewriteOfficeCodeJs,
+  startMirrorSession,
   startOfficeCodeProcess,
 } from '../services/officecode-bridge.service.ts';
 
@@ -430,5 +433,93 @@ test('officecode-bridge forwards distinct parentSessionId and omits self-parent 
     assert.equal('parentSessionId' in sessionBodies[1], false);
   } finally {
     configureOfficeCodeBridgeForTests({ reset: true });
+  }
+});
+
+test('officecode-bridge accelerates OfficeCode route motion, coalesces transient lag, and prevents sess_main ghosts', async () => {
+  initDatabase(':memory:');
+  configureOfficeCodeBridgeForTests({ reset: true });
+  try {
+    // 1. JS motion patch accelerates bundled app.js without altering generic snippets
+    const patched = rewriteOfficeCodeJs(
+      'function advanceTimedRoute(point, route, elapsedMs) {\n  return advanceRoute(point, route, Math.max(0, Math.min(80, elapsedMs)) * 0.12);\n}\nconst entrance = prior?.point ?? arrivalPoint(feet);\nfetch("/api/runs");',
+    );
+    assert.match(patched, /Math\.min\(500, elapsedMs\)\) \* 0\.85/);
+    assert.match(patched, /station !== "arrival" && station !== "approval" \? feet : arrivalPoint\(feet\)/);
+    assert.match(patched, /\/api\/officecode\/ui\/api\/runs/);
+    assert.equal(mapToolNameToActivity('ask_question'), 'approval');
+
+    // 2. Transient running updates coalesce and purge when finish is queued while preserving toolResult history
+    const calls: Array<{ path: string; body: Record<string, unknown> }> = [];
+    configureOfficeCodeBridgeForTests({
+      baseUrl: 'http://127.0.0.1:8787',
+      fetchImpl: (async (input: string | URL | Request, init?: RequestInit) => {
+        const url = new URL(String(input));
+        const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
+        calls.push({ path: url.pathname, body });
+        return new Response(JSON.stringify({ ok: true }), { status: url.pathname === '/api/mirror/session' ? 201 : 200 });
+      }) as typeof fetch,
+    });
+
+    // Offline while queueing rapid transient hops + toolResult + finish
+    configureOfficeCodeBridgeForTests({ baseUrl: 'http://127.0.0.1:1', timeoutMs: 25 });
+    startMirrorSession({ sessionId: 'fast_sess', agent: 'researcher', prompt: 'Cek motion' });
+    enqueueMirrorEvent(mapToolEventToMirrorEvent({ sessionId: 'fast_sess', agent: 'researcher', toolName: 'read_file', status: 'running', detail: 'a.ts' }));
+    enqueueMirrorEvent(mapToolEventToMirrorEvent({ sessionId: 'fast_sess', agent: 'researcher', toolName: 'edit_file', status: 'running', detail: 'b.ts' }));
+    enqueueMirrorEvent(mapToolEventToMirrorEvent({ sessionId: 'fast_sess', agent: 'researcher', toolName: 'edit_file', status: 'ok', detail: 'b.ts' }));
+    enqueueMirrorEvent(mapToolEventToMirrorEvent({ sessionId: 'fast_sess', agent: 'researcher', toolName: 'run_command', status: 'running', detail: 'npm test' }));
+    finishMirrorSession({ sessionId: 'fast_sess', agent: 'researcher', outcome: 'done' });
+
+    // Stale running updates were purged on finish, keeping only session + toolResult(ok) + finish
+    assert.equal(getBridgeStatus().queuedCount, 3);
+
+    configureOfficeCodeBridgeForTests({
+      baseUrl: 'http://127.0.0.1:8787',
+      fetchImpl: (async (input: string | URL | Request, init?: RequestInit) => {
+        const url = new URL(String(input));
+        const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
+        calls.push({ path: url.pathname, body });
+        return new Response(JSON.stringify({ ok: true }), { status: url.pathname === '/api/mirror/session' ? 201 : 200 });
+      }) as typeof fetch,
+    });
+    await flushMirrorQueue();
+    assert.deepEqual(
+      calls.map((c) => c.path),
+      ['/api/mirror/session', '/api/mirror/event', '/api/mirror/finish'],
+    );
+
+    // 3. Approval card inside handleLlamreiPrompt stays on turn mirrorSessionId and never spawns ghost sess_main
+    calls.length = 0;
+    const prevDisableBrowser = process.env.LLAMREI_DISABLE_BROWSER_OPEN;
+    process.env.LLAMREI_DISABLE_BROWSER_OPEN = '1';
+    try {
+      const turn = await handleLlamreiPrompt({
+        prompt: 'buka youtube',
+        aiOptions: { providerOverride: 'local' },
+      });
+      await flushMirrorQueue();
+      await flushMirrorQueue();
+      const card = JSON.parse(turn.assistantMessage.approval_card_json ?? '{}') as { auditId: string };
+      assert.ok(card.auditId);
+      assert.equal(
+        calls.some((c) => c.body.sessionId === 'sess_main'),
+        false,
+        'Should never spawn phantom sess_main ghost session for prompt approval cards',
+      );
+      const turnSessionIds = new Set(calls.map((c) => String(c.body.sessionId)));
+      assert.equal(turnSessionIds.size, 1);
+      await approveAuditAction(card.auditId);
+      await flushMirrorQueue();
+      assert.equal(
+        calls.some((c) => c.body.sessionId === 'sess_main'),
+        false,
+      );
+    } finally {
+      if (prevDisableBrowser === undefined) delete process.env.LLAMREI_DISABLE_BROWSER_OPEN;
+      else process.env.LLAMREI_DISABLE_BROWSER_OPEN = prevDisableBrowser;
+    }
+  } finally {
+    configureOfficeCodeBridgeForTests({ reset: true });
+    closeDb();
   }
 });

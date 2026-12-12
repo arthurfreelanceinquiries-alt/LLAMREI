@@ -5,6 +5,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import type { AuditLogRow } from './llamrei-agent.service.ts';
+import type { OfficeCodeHealth, OfficeCodeIdeWatcherStatus } from '../../shared/ai-protocol.ts';
 import { sseBus } from '../lib/sse.ts';
 import { updateAgentRuntimeStatus } from './agent-roster.service.ts';
 
@@ -69,17 +70,7 @@ export interface OfficeCodeMirrorEvent {
   timestamp: string;
 }
 
-export interface OfficeCodeHealth {
-  ok: true;
-  online: boolean;
-  url: string;
-  port: number;
-  managedPid: number | null;
-  queuedCount: number;
-  droppedCount: number;
-  lastError: string | null;
-  lastSuccessAt: string | null;
-}
+export type { OfficeCodeHealth, OfficeCodeIdeWatcherStatus };
 
 interface SessionRegistration {
   sessionId: string;
@@ -98,6 +89,11 @@ let overrideMaxQueue: number | undefined;
 let overrideFetchImpl: typeof fetch | undefined;
 let overrideOfficeCodeDir: string | undefined;
 let overrideMemAvailableMb: number | undefined;
+let ideWatcherStatusReader: (() => OfficeCodeIdeWatcherStatus) | undefined;
+
+export function registerIdeWatcherStatusReader(reader?: () => OfficeCodeIdeWatcherStatus): void {
+  ideWatcherStatusReader = reader;
+}
 
 const eventQueue: OfficeCodeMirrorEvent[] = [];
 const registeredSessions = new Map<string, SessionRegistration>();
@@ -153,6 +149,13 @@ function getOfficeCodeDir(): string {
 function normalizeAgent(raw: string | undefined): string {
   const cleaned = (raw || 'llamrei').trim().toLowerCase();
   return VALID_AGENTS.has(cleaned) ? cleaned : 'llamrei';
+}
+
+function resolveMirrorAgent(raw: string | undefined): string {
+  const trimmed = clampStr(raw, 48);
+  if (!trimmed) return 'llamrei';
+  const lower = trimmed.toLowerCase();
+  return VALID_AGENTS.has(lower) ? lower : trimmed;
 }
 
 function clampStr(value: string | undefined, maxLen: number, fallback = ''): string {
@@ -221,10 +224,14 @@ export function mapToolNameToActivity(toolName: string): OfficeCodeActivity {
     lower.includes('grep') ||
     lower.includes('glob') ||
     lower.includes('find_by_name') ||
+    lower.includes('list_dir') ||
     lower.includes('search_marketplace') ||
     (lower.startsWith('composio__') && (lower.includes('list') || lower.includes('get') || lower.includes('search')))
   ) {
     return 'code-search';
+  }
+  if (lower.includes('read_url') || lower.includes('web') || lower.includes('url') || lower.includes('browser')) {
+    return 'web-search';
   }
   if (
     lower === 'list' ||
@@ -257,11 +264,9 @@ export function mapToolNameToActivity(toolName: string): OfficeCodeActivity {
   ) {
     return 'terminal';
   }
-  if (lower.includes('web') || lower.includes('url') || lower.includes('browser')) {
-    return 'web-search';
-  }
   if (
     lower.includes('approval') ||
+    lower.includes('ask_question') ||
     lower.includes('schedule') ||
     lower.includes('alarm') ||
     lower.includes('create_clickup') ||
@@ -431,7 +436,7 @@ export function mapToolEventToMirrorEvent(input: {
   durationMs?: number;
   timestamp?: string;
 }): OfficeCodeMirrorEvent {
-  const agent = normalizeAgent(input.agent);
+  const agent = resolveMirrorAgent(input.agent);
   const role = clampStr(input.role || agent, 48, agent);
   const activity = mapToolNameToActivity(input.toolName);
   const toolId = clampStr(input.toolId, 180, `tool_${crypto.randomUUID().slice(0, 8)}`);
@@ -635,7 +640,7 @@ export async function postMirrorEvent(
       sessionId: payload.sessionId,
       parentSessionId: payload.parentSessionId,
       role: clampStr(payload.role || payload.agent, 48, 'llamrei'),
-      agent: normalizeAgent(payload.agent),
+      agent: resolveMirrorAgent(payload.agent),
       workspace: payload.workspace,
       prompt: payload.prompt,
     };
@@ -696,10 +701,33 @@ function scheduleFlush(): void {
   });
 }
 
+function isTransientMirrorEvent(ev: OfficeCodeMirrorEvent): boolean {
+  return (
+    ev.kind === 'event' &&
+    !ev.toolResult &&
+    ev.state !== 'waiting-approval' &&
+    ev.activity !== 'thinking' &&
+    ev.activity !== 'delegating'
+  );
+}
+
 export function enqueueMirrorEvent(event: OfficeCodeMirrorEvent): void {
   try {
     const maxQueue = Math.max(1, getMaxQueue());
-    eventQueue.push(event);
+
+    if (event.kind === 'finish') {
+      // Never splice index 0 if flushMirrorQueue is awaiting it, because flushMirrorQueue shifts index 0 on resolution.
+      const minPurgeIdx = flushPromise ? 1 : 0;
+      for (let i = eventQueue.length - 1; i >= minPurgeIdx; i -= 1) {
+        if (eventQueue[i].sessionId === event.sessionId && isTransientMirrorEvent(eventQueue[i])) {
+          eventQueue.splice(i, 1);
+        }
+      }
+      eventQueue.push(event);
+    } else {
+      eventQueue.push(event);
+    }
+
     while (eventQueue.length > maxQueue) {
       eventQueue.shift();
       droppedCount += 1;
@@ -714,7 +742,7 @@ export function enqueueMirrorEvent(event: OfficeCodeMirrorEvent): void {
     try {
       sseBus.emit('office:event', {
         sessionId: event.sessionId,
-        agent: normalizeAgent(event.agent),
+        agent: resolveMirrorAgent(event.agent),
         toolName,
         status: event.toolStatus || event.state,
         activity: event.activity || event.state,
@@ -744,7 +772,7 @@ export function startMirrorSession(input: {
     kind: 'session',
     sessionId: clampStr(input.sessionId, 160, `sess_${crypto.randomUUID().slice(0, 8)}`),
     parentSessionId: input.parentSessionId ? clampStr(input.parentSessionId, 200) : undefined,
-    agent: normalizeAgent(input.agent),
+    agent: resolveMirrorAgent(input.agent),
     role: clampStr(input.role || input.agent, 48, 'llamrei'),
     workspace: input.workspace,
     prompt: input.prompt ? clampStr(input.prompt, 200) : undefined,
@@ -760,15 +788,17 @@ export function startMirrorSession(input: {
 export function finishMirrorSession(input: {
   sessionId: string;
   agent: string;
+  role?: string;
   outcome: 'done' | 'blocked';
   message?: string;
   workspace?: string;
 }): void {
+  const resolvedAgent = resolveMirrorAgent(input.agent);
   enqueueMirrorEvent({
     kind: 'finish',
     sessionId: clampStr(input.sessionId, 160, 'sess_main'),
-    agent: normalizeAgent(input.agent),
-    role: normalizeAgent(input.agent),
+    agent: resolvedAgent,
+    role: clampStr(input.role || resolvedAgent, 48, 'llamrei'),
     workspace: input.workspace,
     state: input.outcome === 'done' ? 'done' : 'blocked',
     activity: input.outcome,
@@ -816,6 +846,12 @@ export async function flushMirrorQueue(fetchImpl = getFetchImpl()): Promise<numb
 export function getBridgeStatus(): OfficeCodeHealth {
   const url = getConfiguredUrl();
   const pid = managedChild && managedChild.exitCode === null && !managedChild.killed ? managedPid : null;
+  let antigravityIdeWatcher: OfficeCodeIdeWatcherStatus | undefined;
+  try {
+    antigravityIdeWatcher = ideWatcherStatusReader?.();
+  } catch {
+    // Fail-open
+  }
   return {
     ok: true,
     online,
@@ -826,6 +862,7 @@ export function getBridgeStatus(): OfficeCodeHealth {
     droppedCount,
     lastError,
     lastSuccessAt,
+    ...(antigravityIdeWatcher ? { antigravityIdeWatcher } : {}),
   };
 }
 
@@ -1243,10 +1280,22 @@ export function rewriteOfficeCodeHtml(
 }
 
 export function rewriteOfficeCodeJs(js: string): string {
-  return js
+  let out = js
     .replaceAll('"/api/', '"/api/officecode/ui/api/')
     .replaceAll("'/api/", "'/api/officecode/ui/api/")
     .replaceAll('`/api/', '`/api/officecode/ui/api/');
+
+  // Speed up hallway travel & catch up smoothly after browser frame pauses so sprites finish with the task
+  out = out.replaceAll(
+    'return advanceRoute(point, route, Math.max(0, Math.min(80, elapsedMs)) * 0.12);',
+    'return advanceRoute(point, route, Math.max(0, Math.min(500, elapsedMs)) * 0.85);',
+  );
+  // Active tasks start directly at their workspace station rather than crawling across the lobby first
+  out = out.replaceAll(
+    'const entrance = prior?.point ?? arrivalPoint(feet);',
+    'const entrance = prior?.point ?? (station !== "arrival" && station !== "approval" ? feet : arrivalPoint(feet));',
+  );
+  return out;
 }
 
 export async function proxyOfficeCodeUiRequest(

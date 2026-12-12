@@ -238,6 +238,18 @@ export function OfficePanel({
                 />
                 {isOnline ? 'Online' : 'Offline'}
               </span>
+              {health?.antigravityIdeWatcher?.enabled && (
+                <span
+                  className={`font-mono-num rounded px-1.5 py-0.5 text-[11px] ${
+                    health.antigravityIdeWatcher.activeSessions > 0
+                      ? 'bg-emerald-500/15 text-[var(--success)]'
+                      : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)]'
+                  }`}
+                  title="Membaca sesi Antigravity IDE desktop secara read-only"
+                >
+                  IDE{health.antigravityIdeWatcher.activeSessions > 0 ? `: ${health.antigravityIdeWatcher.activeSessions} aktif` : ' siap'}
+                </span>
+              )}
               {health && (health.queuedCount > 0 || health.droppedCount > 0) && (
                 <span className="font-mono-num rounded bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)]">
                   Q:{health.queuedCount}{health.droppedCount > 0 ? ` · Drop:${health.droppedCount}` : ''}
