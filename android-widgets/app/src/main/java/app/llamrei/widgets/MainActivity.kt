@@ -177,8 +177,15 @@ class MainActivity : Activity() {
 
     private fun loadDashboardUrl() {
         val (lan, ts, _) = LlamreiWidgetSync.getEndpoints(this)
-        // Primary: Tailscale IP (works anywhere via VPN or Wi-Fi); fallback to LAN IP
+        // Primary: Tailscale Serve HTTPS; fallback to LAN URL; open config if unconfigured
         val target = if (ts.isNotBlank()) ts else lan
+        if (target.isBlank()) {
+            progressBar.visibility = View.GONE
+            webView.visibility = View.GONE
+            errorLayout.visibility = View.VISIBLE
+            startActivity(Intent(this, ServerConfigActivity::class.java))
+            return
+        }
         webView.loadUrl(target)
     }
 

@@ -309,8 +309,8 @@ function seedInitialData(db: DatabaseSync): void {
     `INSERT INTO phone_notifications (id, device_id, app_package, app_name, sender_or_title, conversation_group, body_text, otp_code, can_reply, is_mention_tag, ai_intent, ai_urgency)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
-  insNotif.run('notif_wa_1', 'dev_infinix_note30', 'com.whatsapp', 'WhatsApp', 'Raka Pratama', 'BEM FEB Inti', '@Arthur tolong cek bagian RLS Supabase sebelum rapat besok siang ya!', null, 1, 1, 'task_request', 'high');
-  insNotif.run('notif_wa_2', 'dev_infinix_note30', 'com.whatsapp', 'WhatsApp', 'Sekretariat Prodi', 'Mahasiswa Akhir FEB', 'Arthur Reezan (312023002), jadwal pengumpulan form bimbingan paling lambat Jumat 16:00 WIB.', null, 1, 1, 'deadline', 'high');
+  insNotif.run('notif_wa_1', 'dev_infinix_note30', 'com.whatsapp', 'WhatsApp', 'Raka Pratama', 'BEM FEB Inti', '@Saya tolong cek bagian RLS Supabase sebelum rapat besok siang ya!', null, 1, 1, 'task_request', 'high');
+  insNotif.run('notif_wa_2', 'dev_infinix_note30', 'com.whatsapp', 'WhatsApp', 'Sekretariat Prodi', 'Mahasiswa Akhir FEB', 'Pemilik (Demo), jadwal pengumpulan form bimbingan paling lambat Jumat 16:00 WIB.', null, 1, 1, 'deadline', 'high');
   insNotif.run('notif_otp_1', 'dev_infinix_note30', 'com.google.android.apps.messaging', 'Messages', 'Bank BCA / OTP', null, 'Kode OTP Anda adalah 482910. Jangan berikan kepada siapa pun.', '482910', 0, 0, 'info', 'low');
 
   // Device Timeline

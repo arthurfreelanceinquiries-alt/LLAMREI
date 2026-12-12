@@ -396,7 +396,8 @@ export function ingestPhoneNotification(params: {
 }): PhoneNotificationRow {
   const db = getDb();
   const id = `notif_${crypto.randomUUID().slice(0, 8)}`;
-  const aliases = params.aliases ?? ['arthur', '@arthur', 'reezan', '312023002'];
+  const envAliases = (process.env.LLAMREI_WA_ALIASES ?? '').split(',').map((a) => a.trim()).filter(Boolean);
+  const aliases = params.aliases ?? (envAliases.length > 0 ? envAliases : ['arthur', '@arthur', '@saya', '@me']);
   const lower = params.bodyText.toLowerCase();
   const isMention = aliases.some((a) => lower.includes(a.toLowerCase())) ? 1 : 0;
   const otpMatch = params.bodyText.match(/\b(\d{4,8})\b/);

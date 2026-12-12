@@ -3,6 +3,7 @@ import type {
   AiProviderId,
   OfficeCodeHealth,
 } from '../../shared/ai-protocol';
+import type { TradingProStats } from '../../shared/trading-calc';
 export type {
   AgentDispatchRequest,
   AgentDispatchResponse,
@@ -20,7 +21,25 @@ export type {
 
 export type ThemeId = 'tactical' | 'hybrid' | 'obsidian' | 'bento' | 'light';
 
-export type NavTab = 'morning' | 'studio' | 'clickup' | 'calendar' | 'knowledge' | 'automation' | 'inbox' | 'phonehub' | 'scheduler' | 'watags' | 'journal' | 'goals' | 'integrations';
+export type NavTab =
+  | 'morning'
+  | 'studio'
+  | 'clickup'
+  | 'calendar'
+  | 'knowledge'
+  | 'automation'
+  | 'inbox'
+  | 'watags'
+  | 'scheduler'
+  | 'journal'
+  | 'academic'
+  | 'finance'
+  | 'crm'
+  | 'research'
+  | 'goals'
+  | 'phonehub'
+  | 'integrations'
+  | 'system';
 
 export interface AiModelOption {
   id: string;
@@ -439,22 +458,17 @@ export interface TradingJournalEntryItem {
   emotion: 'calm' | 'focused' | 'fomo' | 'revenge' | 'hesitant' | 'tilted';
   setup_reason: string;
   evaluation_note: string;
+  risk_usd?: number | null;
+  setup_name?: string;
+  screenshot_note?: string;
+  checklist_passed?: number;
   checkin_date_wib: string | null;
   created_at: string;
 }
 
 export interface TradingJournalState {
   entries: TradingJournalEntryItem[];
-  stats: {
-    totalTrades: number;
-    closedTrades: number;
-    winRatePercent: number;
-    totalR: number;
-    netPnlUsd: number;
-    calmWinRatePercent: number;
-    tiltLossCount: number;
-    patternSummary: string;
-  };
+  stats: TradingProStats;
 }
 
 export interface WorkspaceDocItem {

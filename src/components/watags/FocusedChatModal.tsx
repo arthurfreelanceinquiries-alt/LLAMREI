@@ -1,5 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import type { BaileysChatThread, BaileysChatMessage } from '../../types/llamrei';
+import { Control } from '../ui/Control';
+import { DialogPanel } from '../ui/DialogPanel';
 
 interface Props {
   activeThread: BaileysChatThread | null;
@@ -33,19 +35,6 @@ export function FocusedChatModal({
   const [sendError, setSendError] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
-  // Global Escape key listener to close modal immediately
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [onClose]);
-
-  // Auto-scroll to bottom on new message
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [activeThread?.messages]);
@@ -67,98 +56,81 @@ export function FocusedChatModal({
       setTimeout(() => setSendSuccess(false), 3000);
     } catch (err: unknown) {
       setSendError(err instanceof Error ? err.message : 'Gagal mengirim pesan');
-      setInputText(textToSend); // preserve input so user doesn't lose their text
+      setInputText(textToSend);
     } finally {
       setIsSending(false);
     }
   };
 
-  // Honest state: If no chats have arrived/been sent yet
   if (!activeThread && allThreads.length === 0) {
     return (
-      <div
-        onClick={onClose}
-        className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-fade-in"
+      <DialogPanel
+        label="WhatsApp Focused Chat"
+        className="workspace-form-dialog max-w-lg"
+        onClose={onClose}
       >
-        <div
-          onClick={(e) => e.stopPropagation()}
-          className="w-full max-w-lg rounded-2xl border flex flex-col shadow-2xl overflow-hidden p-6 text-center space-y-4"
-          style={{
-            background: 'linear-gradient(180deg, #0c1017 0%, #05070a 100%)',
-            borderColor: 'rgba(0, 217, 146, 0.35)',
-            boxShadow: '0 20px 50px rgba(0, 0, 0, 0.8), 0 0 30px rgba(0, 217, 146, 0.15)',
-          }}
-        >
-          <div className="flex justify-between items-center w-full pb-2 border-b border-white/10">
-            <div className="flex items-center gap-2">
-              <span className="text-xl">💬</span>
-              <h3 className="text-sm font-bold text-emerald-400 font-mono-num">
-                WHATSAPP FOCUSED CHAT
-              </h3>
-            </div>
-            <button
-              type="button"
+        <div className="p-6 text-center space-y-4">
+          <div className="flex justify-between items-center w-full pb-2 border-b border-[var(--border-subtle)]">
+            <h3 className="text-sm font-bold text-[var(--accent)] font-mono-num">
+              WHATSAPP FOCUSED CHAT
+            </h3>
+            <Control
               onClick={onClose}
-              className="px-2.5 py-1 rounded-lg flex items-center gap-1.5 text-xs text-stone-300 hover:text-white bg-white/5 hover:bg-white/10 border border-white/10 transition cursor-pointer"
+              className="ds-control--outline text-xs"
               title="Tutup Modal (Escape)"
             >
-              <span>✕</span>
-              <span>Tutup</span>
-              <span className="text-[10px] text-stone-500 font-mono-num">(Esc)</span>
-            </button>
+              Tutup (Esc)
+            </Control>
           </div>
 
           <div className="py-4 space-y-2.5">
             <div
               className="w-12 h-12 mx-auto rounded-full flex items-center justify-center text-xl border"
               style={{
-                background: isConnected ? 'rgba(0, 217, 146, 0.15)' : 'rgba(245, 158, 11, 0.15)',
-                borderColor: isConnected ? 'rgba(0, 217, 146, 0.3)' : 'rgba(245, 158, 11, 0.3)',
-                color: isConnected ? '#00d992' : '#f59e0b',
+                background: 'var(--bg-elevated)',
+                borderColor: isConnected ? 'var(--border-accent)' : 'var(--border-subtle)',
+                color: isConnected ? 'var(--success)' : 'var(--warning)',
               }}
             >
-              {isConnected ? '✓' : '⚡'}
+              {isConnected ? '✓' : '!'}
             </div>
-            <h4 className="text-base font-bold text-stone-100">
+            <h4 className="text-base font-bold text-[var(--text-primary)]">
               {isConnected ? 'Belum Ada Pesan Masuk' : 'WhatsApp Belum Terhubung'}
             </h4>
-            <p className="text-xs text-stone-400 max-w-md mx-auto leading-relaxed">
+            <p className="text-xs text-[var(--text-secondary)] max-w-md mx-auto leading-relaxed">
               {isConnected
-                ? 'Sistem terhubung secara real ke WhatsApp Anda. Pesan asli akan langsung tampil di sini begitu ada chat masuk dari kontak atau grup.'
-                : 'Tidak ada data chat tiruan atau rekayasa. Untuk memuat pesan asli WhatsApp Anda dan membalas langsung dari sini, silakan tautkan perangkat via QR Code.'}
+                ? 'Sistem terhubung ke WhatsApp Anda. Pesan akan tampil di sini begitu ada chat masuk.'
+                : 'Tidak ada data chat tiruan. Untuk memuat pesan WhatsApp dan membalas dari sini, tautkan perangkat via QR Code.'}
             </p>
           </div>
 
           {sendError && (
-            <div className="p-2 rounded-lg bg-red-900/40 border border-red-500/40 text-xs text-red-200 text-left">
-              ⚠️ {sendError}
+            <div className="ds-note text-xs text-left text-[var(--danger)]" role="alert">
+              {sendError}
             </div>
           )}
 
           {!isConnected ? (
             <div className="pt-2 flex flex-col gap-2">
-              <button
-                type="button"
+              <Control
                 onClick={() => {
                   onClose();
                   onNavigateToQr?.();
                 }}
-                className="w-full py-2.5 rounded-xl text-xs font-bold font-mono-num cursor-pointer transition shadow-md"
-                style={{ background: '#00D992', color: '#05070A' }}
+                className="ds-control--primary w-full justify-center text-xs font-bold font-mono-num"
               >
-                ⚡ Buka Scan QR Code di Tab WhatsApp Tags ↗
-              </button>
-              <button
-                type="button"
+                Buka Scan QR Code di Tab Pusat WhatsApp ↗
+              </Control>
+              <Control
                 onClick={onClose}
-                className="w-full py-2 rounded-xl text-xs font-mono-num text-stone-400 hover:text-white bg-white/5 hover:bg-white/10 border border-white/10 transition cursor-pointer"
+                className="ds-control--outline w-full justify-center text-xs font-mono-num"
               >
                 Tutup (Esc)
-              </button>
+              </Control>
             </div>
           ) : (
-            <div className="p-3.5 rounded-xl bg-black/40 border border-white/10 text-left space-y-2.5">
-              <div className="text-xs font-bold text-stone-300 font-mono-num">
+            <div className="p-3.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-left space-y-2.5">
+              <div className="text-xs font-bold text-[var(--text-primary)] font-mono-num">
                 Kirim Chat ke Nomor Tujuan:
               </div>
               <input
@@ -166,98 +138,84 @@ export function FocusedChatModal({
                 placeholder="Nomor HP WhatsApp (misal: 0812xxxxxx / 62812xxxxxx)..."
                 value={newTargetJid}
                 onChange={(e) => setNewTargetJid(e.target.value)}
-                className="w-full px-3 py-2 rounded-lg text-xs bg-black/60 border border-white/10 text-stone-200 outline-none font-mono-num placeholder-stone-500"
+                className="ds-field font-mono-num text-xs"
               />
               <input
                 type="text"
-                placeholder="Tulis pesan asli..."
+                placeholder="Tulis pesan..."
                 value={inputText}
                 onChange={(e) => setInputText(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') void handleSend();
                 }}
-                className="w-full px-3 py-2 rounded-lg text-xs bg-black/60 border border-white/10 text-stone-200 outline-none placeholder-stone-500"
+                className="ds-field text-xs"
               />
               <div className="flex gap-2">
-                <button
-                  type="button"
+                <Control
                   onClick={() => void handleSend()}
                   disabled={!newTargetJid.trim() || !inputText.trim() || isSending}
-                  className="flex-1 py-2 rounded-lg text-xs font-bold font-mono-num cursor-pointer disabled:opacity-40 transition"
-                  style={{ background: '#00D992', color: '#05070A' }}
+                  className="ds-control--primary flex-1 justify-center text-xs font-bold font-mono-num"
                 >
-                  {isSending ? 'Mengirim...' : 'Kirim Pesan Real via WhatsApp ↗'}
-                </button>
-                <button
-                  type="button"
+                  {isSending ? 'Mengirim...' : 'Kirim Pesan via WhatsApp ↗'}
+                </Control>
+                <Control
                   onClick={onClose}
-                  className="px-4 py-2 rounded-lg text-xs font-mono-num text-stone-400 hover:text-white bg-white/5 hover:bg-white/10 border border-white/10 transition cursor-pointer"
+                  className="ds-control--outline px-4 text-xs font-mono-num"
                 >
                   Tutup
-                </button>
+                </Control>
               </div>
             </div>
           )}
         </div>
-      </div>
+      </DialogPanel>
     );
   }
 
   const currentThread = activeThread ?? allThreads[0];
 
   return (
-    <div
-      onClick={onClose}
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-fade-in"
+    <DialogPanel
+      label={`Chat WhatsApp: ${currentThread.name}`}
+      className="workspace-settings-dialog max-w-lg"
+      onClose={onClose}
     >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-lg rounded-2xl border flex flex-col shadow-2xl overflow-hidden"
-        style={{
-          background: 'linear-gradient(180deg, #0c1017 0%, #05070a 100%)',
-          borderColor: 'rgba(0, 217, 146, 0.35)',
-          height: '620px',
-          boxShadow: '0 20px 50px rgba(0, 0, 0, 0.8), 0 0 30px rgba(0, 217, 146, 0.15)',
-        }}
-      >
+      <div className="flex flex-col h-[min(620px,calc(100dvh-2rem))] overflow-hidden">
         {/* HEADER */}
         <div
-          className="p-3.5 border-b flex items-center justify-between"
-          style={{ borderColor: 'rgba(255, 255, 255, 0.08)', background: 'rgba(0, 0, 0, 0.3)' }}
+          className="p-3.5 border-b flex items-center justify-between gap-2 bg-[var(--bg-elevated)]"
+          style={{ borderColor: 'var(--border-subtle)' }}
         >
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-full flex items-center justify-center bg-emerald-500/20 text-emerald-400 font-bold border border-emerald-500/40">
-              💬
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h3 className="text-sm font-bold text-emerald-400 tracking-wide font-mono-num">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h3 className="text-sm font-bold text-[var(--accent)] tracking-wide font-mono-num truncate">
                   {currentThread.name}
                 </h3>
                 <span
-                  className="text-[10px] px-1.5 py-0.2 rounded border font-mono-num"
+                  className="text-[10px] px-1.5 py-0.5 rounded border font-mono-num"
                   style={{
-                    background: isConnected ? 'rgba(0, 217, 146, 0.1)' : 'rgba(245, 158, 11, 0.1)',
-                    borderColor: isConnected ? 'rgba(0, 217, 146, 0.3)' : 'rgba(245, 158, 11, 0.3)',
-                    color: isConnected ? '#00d992' : '#f59e0b',
+                    background: 'var(--bg-card)',
+                    borderColor: isConnected ? 'var(--border-accent)' : 'var(--border-subtle)',
+                    color: isConnected ? 'var(--success)' : 'var(--warning)',
                   }}
                 >
                   {isConnected ? 'WA Connected' : 'Offline / Local'}
                 </span>
               </div>
-              <p className="text-[11px] text-stone-400">
-                Focused 1-chat reply • Real-time sync
+              <p className="text-[11px] text-[var(--text-secondary)]">
+                Focused 1-chat reply · Real-time sync
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
-            {/* Thread selector dropdown if multiple */}
+          <div className="flex items-center gap-2 shrink-0">
             {allThreads.length > 1 && (
               <select
+                aria-label="Pilih percakapan WhatsApp"
                 value={currentThread.chatJid}
                 onChange={(e) => onSelectThread(e.target.value)}
-                className="px-2 py-1 rounded text-xs bg-black/50 border border-white/10 text-stone-300 font-mono-num outline-none cursor-pointer"
+                className="ds-field py-1 px-2 min-h-0 text-xs font-mono-num"
               >
                 {allThreads.map((t) => (
                   <option key={t.chatJid} value={t.chatJid}>
@@ -266,87 +224,77 @@ export function FocusedChatModal({
                 ))}
               </select>
             )}
-            <button
-              type="button"
+            <Control
               onClick={onClose}
-              className="px-2.5 py-1 rounded-lg flex items-center gap-1.5 text-xs text-stone-300 hover:text-white bg-white/5 hover:bg-white/10 border border-white/10 transition cursor-pointer"
+              className="ds-control--outline text-xs"
               title="Tutup Modal (Escape)"
             >
-              <span>✕</span>
-              <span>Tutup</span>
-              <span className="text-[10px] text-stone-500 font-mono-num">(Esc)</span>
-            </button>
+              Tutup (Esc)
+            </Control>
           </div>
         </div>
 
         {/* NOTIFICATION BANNERS */}
         {sendError && (
-          <div className="px-3.5 py-1.5 bg-red-900/50 border-b border-red-500/40 text-[11px] text-red-200 flex items-center justify-between">
-            <span>⚠️ {sendError}</span>
-            <button
-              type="button"
-              onClick={() => setSendError(null)}
-              className="text-stone-400 hover:text-white cursor-pointer"
-            >
-              ✕
-            </button>
+          <div className="px-3.5 py-1.5 border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-xs text-[var(--danger)] flex items-center justify-between" role="alert">
+            <span>{sendError}</span>
+            <Control onClick={() => setSendError(null)} className="ds-control--outline text-xs">Tutup</Control>
           </div>
         )}
         {sendSuccess && (
-          <div className="px-3.5 py-1.5 bg-emerald-900/50 border-b border-emerald-500/40 text-[11px] text-emerald-200 flex items-center justify-between">
+          <div className="px-3.5 py-1.5 border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-xs text-[var(--success)] flex items-center justify-between" role="status">
             <span>✓ Pesan berhasil terkirim ke WhatsApp!</span>
-            <button
-              type="button"
-              onClick={() => setSendSuccess(false)}
-              className="text-stone-400 hover:text-white cursor-pointer"
-            >
-              ✕
-            </button>
+            <Control onClick={() => setSendSuccess(false)} className="ds-control--outline text-xs">Tutup</Control>
           </div>
         )}
 
-        {/* PENDING AGENDA PROPOSAL BANNER (ACCEPTANCE GATE) */}
+        {/* PENDING AGENDA PROPOSAL BANNER */}
         {pendingProposal && (
           <div
-            className="px-3.5 py-2.5 border-b flex flex-wrap items-center justify-between gap-2 text-xs animate-fade-in"
-            style={{
-              background: 'linear-gradient(90deg, rgba(0, 217, 146, 0.15) 0%, rgba(59, 130, 246, 0.1) 100%)',
-              borderColor: 'rgba(0, 217, 146, 0.3)',
-            }}
+            className="px-3.5 py-2.5 border-b flex flex-wrap items-center justify-between gap-2 text-xs bg-[var(--accent-soft)]"
+            style={{ borderColor: 'var(--border-accent)' }}
           >
-            <div className="flex items-center gap-2">
-              <span className="text-base">📅</span>
-              <div>
-                <div className="font-bold text-emerald-300 font-mono-num text-[11px]">
-                  USULAN AGENDA: {pendingProposal.title}
-                </div>
-                <div className="text-[10px] text-stone-300 font-mono-num">
-                  ⏰ {pendingProposal.time} {pendingProposal.location ? `· 📍 ${pendingProposal.location}` : ''}
-                </div>
+            <div>
+              <div className="font-bold text-[var(--accent)] font-mono-num text-[11px]">
+                USULAN AGENDA: {pendingProposal.title}
+              </div>
+              <div className="text-[11px] text-[var(--text-secondary)] font-mono-num">
+                {pendingProposal.time} {pendingProposal.location ? `· ${pendingProposal.location}` : ''}
               </div>
             </div>
             <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => void onAcceptProposal?.(pendingProposal.id)}
-                className="px-2.5 py-1 rounded text-xs font-bold font-mono-num cursor-pointer shadow-sm transition"
-                style={{ background: '#00D992', color: '#05070A' }}
+              <Control
+                onClick={async () => {
+                  setSendError(null);
+                  try {
+                    await onAcceptProposal?.(pendingProposal.id);
+                  } catch (err) {
+                    setSendError(err instanceof Error ? err.message : 'Gagal menerima usulan agenda');
+                  }
+                }}
+                className="ds-control--primary text-xs font-bold font-mono-num"
               >
                 ✓ Accept ke Kalender
-              </button>
-              <button
-                type="button"
-                onClick={() => void onDeclineProposal?.(pendingProposal.id)}
-                className="px-2 py-1 rounded text-xs font-mono-num border border-white/10 text-stone-400 hover:text-white cursor-pointer"
+              </Control>
+              <Control
+                onClick={async () => {
+                  setSendError(null);
+                  try {
+                    await onDeclineProposal?.(pendingProposal.id);
+                  } catch (err) {
+                    setSendError(err instanceof Error ? err.message : 'Gagal menolak usulan agenda');
+                  }
+                }}
+                className="ds-control--outline text-xs font-mono-num"
               >
-                ✕ Tolak
-              </button>
+                Tolak
+              </Control>
             </div>
           </div>
         )}
 
         {/* CHAT MESSAGES STREAM */}
-        <div className="flex-1 p-4 overflow-y-auto space-y-3 themed-scroll bg-black/20">
+        <div className="flex-1 p-4 overflow-y-auto space-y-3 themed-scroll bg-[var(--bg-void)]">
           {currentThread.messages.map((msg: BaileysChatMessage) => {
             const isMe = msg.isFromMe;
             return (
@@ -354,31 +302,29 @@ export function FocusedChatModal({
                 key={msg.id}
                 className={`flex flex-col ${isMe ? 'items-end' : 'items-start'}`}
               >
-                {/* Sender & Timestamp Header */}
-                <div className="text-[10px] font-mono-num mb-1 px-1 flex items-center gap-1.5 text-stone-400">
-                  <span className={isMe ? 'text-purple-300 font-semibold' : 'text-emerald-400 font-semibold'}>
+                <div className="text-[10px] font-mono-num mb-1 px-1 flex items-center gap-1.5 text-[var(--text-muted)]">
+                  <span className="font-semibold" style={{ color: isMe ? 'var(--accent)' : 'var(--success)' }}>
                     {msg.senderName}
                   </span>
-                  <span>•</span>
+                  <span>·</span>
                   <span>{msg.timestamp}</span>
                 </div>
 
-                {/* Message Bubble */}
                 <div
-                  className={`max-w-[82%] px-3.5 py-2.5 rounded-2xl text-xs leading-relaxed shadow-md ${
-                    isMe
-                      ? 'rounded-tr-xs text-purple-100'
-                      : 'rounded-tl-xs text-stone-200'
+                  className={`max-w-[82%] px-3.5 py-2.5 rounded-2xl text-xs leading-relaxed border ${
+                    isMe ? 'rounded-tr-xs' : 'rounded-tl-xs'
                   }`}
                   style={
                     isMe
                       ? {
-                          background: 'linear-gradient(135deg, rgba(88, 28, 135, 0.45) 0%, rgba(59, 7, 100, 0.6) 100%)',
-                          border: '1px solid rgba(168, 85, 247, 0.35)',
+                          background: 'var(--accent-soft)',
+                          borderColor: 'var(--border-accent)',
+                          color: 'var(--text-primary)',
                         }
                       : {
-                          background: 'linear-gradient(135deg, rgba(15, 23, 42, 0.7) 0%, rgba(30, 41, 59, 0.5) 100%)',
-                          border: '1px solid rgba(255, 255, 255, 0.12)',
+                          background: 'var(--bg-card)',
+                          borderColor: 'var(--border-subtle)',
+                          color: 'var(--text-primary)',
                         }
                   }
                 >
@@ -393,8 +339,8 @@ export function FocusedChatModal({
         {/* BOTTOM INPUT & SEND FORM */}
         <form
           onSubmit={handleSend}
-          className="p-3 border-t flex items-center gap-2 bg-black/40"
-          style={{ borderColor: 'rgba(255, 255, 255, 0.08)' }}
+          className="p-3 border-t flex items-center gap-2 bg-[var(--bg-panel)]"
+          style={{ borderColor: 'var(--border-subtle)' }}
         >
           <input
             type="text"
@@ -406,32 +352,27 @@ export function FocusedChatModal({
                 void handleSend();
               }
             }}
-            placeholder="Ketik balasan real... (Enter untuk kirim)"
-            className="flex-1 px-3.5 py-2 rounded-xl text-xs bg-black/60 border border-white/10 text-stone-100 placeholder-stone-500 outline-none focus:border-emerald-500/50 transition font-sans"
+            placeholder="Ketik balasan... (Enter untuk kirim)"
+            className="ds-field flex-1 text-xs"
             disabled={isSending}
             autoFocus
           />
-          <button
+          <Control
             type="submit"
             disabled={!inputText.trim() || isSending}
-            className="px-4 py-2 rounded-xl text-xs font-bold font-mono-num transition cursor-pointer flex items-center gap-1.5 shadow-md disabled:opacity-40 disabled:cursor-not-allowed"
-            style={{
-              background: '#00D992',
-              color: '#05070A',
-            }}
+            className="ds-control--primary font-bold font-mono-num"
           >
-            <span>{isSending ? 'Mengirim...' : 'Kirim'}</span>
-          </button>
-          <button
-            type="button"
+            {isSending ? 'Mengirim...' : 'Kirim'}
+          </Control>
+          <Control
             onClick={onClose}
-            className="px-3.5 py-2 rounded-xl text-xs font-mono-num text-stone-300 hover:text-white bg-white/5 hover:bg-white/10 border border-white/10 transition cursor-pointer"
+            className="ds-control--outline font-mono-num"
             title="Tutup Modal (Escape)"
           >
             Tutup
-          </button>
+          </Control>
         </form>
       </div>
-    </div>
+    </DialogPanel>
   );
 }

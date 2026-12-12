@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   AlarmClock,
   ArrowRight,
@@ -127,49 +127,58 @@ export function MorningBentoView({
   const [mentalState, setMentalState] = useState<DailyCheckInItem['mental_state']>(kpis.todayCheckIn?.mental_state ?? 'focused');
   const [checkInStatus, setCheckInStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [marketStatus, setMarketStatus] = useState<'idle' | 'refreshing' | 'error'>('idle');
-  const tvContainerRef = useRef<HTMLDivElement>(null);
+  const tvIframeRef = useRef<HTMLIFrameElement>(null);
   const [chartState, setChartState] = useState<'loading' | 'ready' | 'unavailable'>('loading');
 
-  useEffect(() => {
-    const container = tvContainerRef.current;
-    if (!container) return;
-    setChartState('loading');
-
-    const script = document.createElement('script');
-    script.src = 'https://s3.tradingview.com/external-embedding/embed-widget-mini-symbol-overview.js';
-    script.async = true;
-    script.type = 'text/javascript';
-    script.text = JSON.stringify({
+  const tvEmbed = useMemo(() => {
+    const colorTheme = theme === 'light' ? 'light' : 'dark';
+    const token = `${colorTheme}:${watchlistSymbol}`;
+    const safeConfig = JSON.stringify({
       symbol: watchlistSymbol,
       width: '100%',
       height: 170,
       locale: 'id',
       dateRange: '1D',
-      colorTheme: document.documentElement.dataset.theme === 'light' ? 'light' : 'dark',
+      colorTheme,
       isTransparent: true,
       autosize: false,
       largeChartUrl: '',
-    });
-    const observer = new MutationObserver(() => {
-      const frame = container.querySelector('iframe');
-      if (frame) {
-        frame.title = `Grafik TradingView ${watchlistSymbol}`;
-        setChartState('ready');
-      }
-    });
-    observer.observe(container, { childList: true, subtree: true });
-    const timeout = window.setTimeout(() => {
-      if (!container.querySelector('iframe')) setChartState('unavailable');
-    }, 6000);
-    script.onerror = () => setChartState('unavailable');
-    container.replaceChildren(script);
-    return () => {
-      observer.disconnect();
-      window.clearTimeout(timeout);
-      script.onerror = null;
-      container.replaceChildren();
-    };
+    }).replace(/</g, '\\u003c');
+    const safeTokenJson = JSON.stringify(token).replace(/</g, '\\u003c');
+    const srcDoc = [
+      '<!doctype html><html><body style="margin:0;padding:0;overflow:hidden;background:transparent;">',
+      '<div class="tradingview-widget-container" style="height:170px;width:100%;">',
+      '<div class="tradingview-widget-container__widget" style="height:170px;width:100%;"></div>',
+      `<script id="tv-script" type="text/javascript" src="https://s3.tradingview.com/external-embedding/embed-widget-mini-symbol-overview.js" async>${safeConfig}</script>`,
+      '</div>',
+      '<script>',
+      `var tok=${safeTokenJson},c=document.querySelector('.tradingview-widget-container'),s=document.getElementById('tv-script');`,
+      "if(s){s.onerror=function(){window.parent.postMessage({source:'llamrei-tv',token:tok,state:'unavailable'},'*');};}",
+      "if(c){new MutationObserver(function(){if(c.querySelector('iframe')){window.parent.postMessage({source:'llamrei-tv',token:tok,state:'ready'},'*');}}).observe(c,{childList:true,subtree:true});}",
+      '</script></body></html>',
+    ].join('');
+    return { token, srcDoc };
   }, [theme, watchlistSymbol]);
+
+  useEffect(() => {
+    setChartState('loading');
+    const onMessage = (ev: MessageEvent) => {
+      if (ev.source !== tvIframeRef.current?.contentWindow) return;
+      const data = ev.data as { source?: unknown; token?: unknown; state?: unknown } | null;
+      if (!data || data.source !== 'llamrei-tv' || data.token !== tvEmbed.token) return;
+      if (data.state === 'ready' || data.state === 'unavailable') {
+        setChartState(data.state);
+      }
+    };
+    window.addEventListener('message', onMessage);
+    const timeout = window.setTimeout(() => {
+      setChartState((cur) => (cur === 'loading' ? 'unavailable' : cur));
+    }, 6000);
+    return () => {
+      window.removeEventListener('message', onMessage);
+      window.clearTimeout(timeout);
+    };
+  }, [tvEmbed.token]);
 
   const now = Date.now();
   const openTasks = tasks
@@ -470,7 +479,14 @@ export function MorningBentoView({
           </div>
 
           <div className="relative min-h-[170px] overflow-hidden rounded-lg bg-[var(--bg-elevated)]">
-            <div ref={tvContainerRef} />
+            <iframe
+              ref={tvIframeRef}
+              key={tvEmbed.token}
+              title={`Grafik TradingView ${watchlistSymbol}`}
+              sandbox="allow-scripts allow-popups"
+              srcDoc={tvEmbed.srcDoc}
+              className="block h-[170px] w-full border-0"
+            />
             {chartState !== 'ready' && (
               <p className={`absolute inset-0 grid place-items-center p-4 text-center ${supportingText}`} role="status">
                 {chartState === 'loading' ? 'Memuat grafik…' : 'Grafik TradingView tidak tersedia.'}

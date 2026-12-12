@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Bell, Bot, Menu, MessageCircle, PanelLeft, Search, Settings, Smartphone } from 'lucide-react';
+import { Bell, Bot, Camera, Menu, MessageCircle, Mic, PanelLeft, Search, Settings, Smartphone } from 'lucide-react';
 import type { AlarmReminderItem, BaileysStatus, MarketSessionItem, PairedDeviceItem } from '../../types/llamrei';
 import { Control } from '../ui/Control';
 
@@ -8,20 +8,22 @@ interface Props {
   nextAlarm: AlarmReminderItem | null;
   device: PairedDeviceItem | null;
   baileysStatus?: BaileysStatus;
+  mediaActive?: { mic: boolean; screen: boolean; camera: boolean; speaking: boolean };
   isCopilotOpen: boolean;
   isNavigationOpen: boolean;
   onToggleNavigation: () => void;
   onToggleCopilot: () => void;
   onOpenCommandPalette: () => void;
   onOpenSettings: () => void;
+  onOpenMediaControls?: () => void;
   onOpenAlarms: () => void;
   onOpenPhoneHub: () => void;
   onOpenFocusedChat: () => void;
 }
 
 export function TopCommandBar({
-  marketSessions, nextAlarm, device, baileysStatus, isCopilotOpen, isNavigationOpen,
-  onToggleNavigation, onToggleCopilot, onOpenCommandPalette, onOpenSettings,
+  marketSessions, nextAlarm, device, baileysStatus, mediaActive, isCopilotOpen, isNavigationOpen,
+  onToggleNavigation, onToggleCopilot, onOpenCommandPalette, onOpenSettings, onOpenMediaControls,
   onOpenAlarms, onOpenPhoneHub, onOpenFocusedChat,
 }: Props) {
   const [clock, setClock] = useState('');
@@ -33,6 +35,7 @@ export function TopCommandBar({
     return () => window.clearInterval(timer);
   }, []);
   const openSessions = marketSessions.filter(({ isOpen }) => isOpen).map(({ name }) => name);
+  const anyMediaActive = Boolean(mediaActive?.mic || mediaActive?.screen || mediaActive?.camera || mediaActive?.speaking);
 
   const alarmTime = nextAlarm
     ? new Intl.DateTimeFormat('id-ID', { timeZone: 'Asia/Jakarta', hour: '2-digit', minute: '2-digit' })
@@ -74,6 +77,17 @@ export function TopCommandBar({
             {whatsappConnected && <span className="workspace-status-dot" aria-hidden="true" />}
           </Control>
         </div>
+        {onOpenMediaControls && (
+          <Control
+            aria-label={anyMediaActive ? 'Media aktif · Buka kontrol media' : 'Kontrol Suara, Visi & Sandbox'}
+            title="Kontrol Suara, Visi & Sandbox"
+            onClick={onOpenMediaControls}
+            className={anyMediaActive ? 'border border-[var(--border-accent)] bg-[var(--accent-soft)] text-[var(--text-primary)]' : undefined}
+          >
+            {mediaActive?.mic ? <Mic aria-hidden="true" /> : <Camera aria-hidden="true" />}
+            {anyMediaActive && <span className="workspace-status-dot" aria-hidden="true" />}
+          </Control>
+        )}
         <Control aria-label="JARVIS" aria-pressed={isCopilotOpen} aria-keyshortcuts="Control+J Meta+J" className="workspace-copilot-trigger" onClick={onToggleCopilot}>
           <Bot aria-hidden="true" /><span className="hidden sm:inline">JARVIS</span>
         </Control>

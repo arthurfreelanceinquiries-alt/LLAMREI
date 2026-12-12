@@ -71,6 +71,13 @@ export interface AgentStatusEvent {
   updatedAt: string;
 }
 
+export interface OfficeCodeIdeWatcherStatus {
+  enabled: boolean;
+  dbFound: boolean;
+  activeSessions: number;
+  lastScanAt: string | null;
+}
+
 export interface OfficeCodeHealth {
   ok: true;
   online: boolean;
@@ -81,6 +88,7 @@ export interface OfficeCodeHealth {
   droppedCount: number;
   lastError: string | null;
   lastSuccessAt: string | null;
+  antigravityIdeWatcher?: OfficeCodeIdeWatcherStatus;
 }
 
 export interface OfficeEventNotification {

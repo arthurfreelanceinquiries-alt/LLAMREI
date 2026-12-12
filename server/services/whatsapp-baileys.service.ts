@@ -252,18 +252,21 @@ export async function sendBaileysMessage(
   return { ok: true, messageId: msgId };
 }
 
+function getConfiguredWaAliases(): string[] {
+  const fromEnv = (process.env.LLAMREI_WA_ALIASES ?? '')
+    .split(',')
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+  return fromEnv.length > 0 ? fromEnv : ['@saya', '@me'];
+}
+
 // Zero-Token-Burn Rule-based Triage (Pure Regex/Code, Zero AI Ban Risk)
 function ruleBasedUrgencyTriage(
   text: string,
-  senderName: string,
+  _senderName: string,
 ): { isMention: boolean; urgency: 'high' | 'medium' | 'low'; intent: string } {
   const lower = text.toLowerCase();
-  const isMention =
-    lower.includes('arthur') ||
-    lower.includes('@arthur') ||
-    lower.includes('art') ||
-    lower.includes('reezan') ||
-    lower.includes('312023002');
+  const isMention = getConfiguredWaAliases().some((alias) => lower.includes(alias));
 
   const isHigh =
     lower.includes('urgent') ||
@@ -436,7 +439,7 @@ export async function initBaileysClient(): Promise<void> {
         }
 
         connectedUserJid = sock?.user?.id ? sock.user.id.split(':')[0] + '@s.whatsapp.net' : null;
-        connectedUserName = sock?.user?.name ?? 'Arthur Reezan';
+        connectedUserName = sock?.user?.name ?? 'Perangkat Utama';
         console.log(`[baileys] WhatsApp connected as ${connectedUserName} (${connectedUserJid})`);
         sseBus.emit('wa:status', getBaileysStatus());
 
@@ -543,7 +546,7 @@ export async function initBaileysClient(): Promise<void> {
               senderName,
               new Date().toISOString(),
               text.slice(0, 300),
-              triage.isMention ? '@Arthur' : proposal.hasProposal ? 'Event Proposal' : 'Topic Keyword',
+              triage.isMention ? 'Mention' : proposal.hasProposal ? 'Event Proposal' : 'Topic Keyword',
               proposal.hasProposal ? 'meeting_invite' : triage.intent,
               proposal.hasProposal ? 'high' : triage.urgency,
               `hash_${Date.now()}_${msg.key.id}`,

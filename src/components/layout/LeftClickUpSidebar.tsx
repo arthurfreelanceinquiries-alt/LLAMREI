@@ -4,8 +4,10 @@ import {
   ChartNoAxesCombined,
   ClipboardList,
   Clock3,
+  FileSearch,
   Folder,
   GitBranch,
+  GraduationCap,
   Inbox,
   Layers3,
   LayoutDashboard,
@@ -14,10 +16,13 @@ import {
   Plug,
   Plus,
   Send,
+  ShieldCheck,
   Smartphone,
   Sparkles,
   SquareArrowOutUpRight,
   Target,
+  Users,
+  Wallet,
   type LucideIcon,
 } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
@@ -126,6 +131,7 @@ export function LeftClickUpSidebar({
         { id: 'clickup', icon: ClipboardList, label: 'Manajemen Tugas', count: openTaskCount, countLabel: 'tugas terbuka' },
         { id: 'calendar', icon: CalendarDays, label: 'Kalender & Alarm', count: armedAlarmCount, countLabel: 'alarm aktif' },
         { id: 'knowledge', icon: BookOpen, label: 'Knowledge Vault' },
+        { id: 'research', icon: FileSearch, label: 'Riset & Dokumen' },
         { id: 'automation', icon: GitBranch, label: 'Misi & Otomasi' },
       ],
     },
@@ -135,12 +141,15 @@ export function LeftClickUpSidebar({
         { id: 'inbox', icon: Inbox, label: 'Inbox' },
         { id: 'watags', icon: MessageSquare, label: 'Pusat WhatsApp', count: unrepliedWaTagCount, countLabel: 'pesan belum dibalas' },
         { id: 'scheduler', icon: Send, label: 'Pesan Terjadwal', count: pendingChatCount, countLabel: 'pesan menunggu persetujuan' },
+        { id: 'crm', icon: Users, label: 'Kontak & CRM' },
       ],
     },
     {
       title: 'Personal',
       items: [
         { id: 'journal', icon: ChartNoAxesCombined, label: 'Jurnal Trading' },
+        { id: 'academic', icon: GraduationCap, label: 'Akademik & Skripsi' },
+        { id: 'finance', icon: Wallet, label: 'Keuangan Pribadi' },
         { id: 'goals', icon: Target, label: 'Goals & Life OS' },
       ],
     },
@@ -149,6 +158,7 @@ export function LeftClickUpSidebar({
       items: [
         { id: 'phonehub', icon: Smartphone, label: 'Phone Hub' },
         { id: 'integrations', icon: Plug, label: 'Integrasi', count: connectedAppsCount, countLabel: 'aplikasi terhubung' },
+        { id: 'system', icon: ShieldCheck, label: 'Sistem & Backup' },
       ],
     },
   ];

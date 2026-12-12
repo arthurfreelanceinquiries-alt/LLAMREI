@@ -1,0 +1,21 @@
+[Unit]
+Description=LLAMREI Personal Command Core Server (Loopback + Tailscale Serve Ready)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/path/to/LLAMREI
+Environment=NODE_ENV=production
+Environment=LLAMREI_HOST=127.0.0.1
+Environment=LLAMREI_PORT=4321
+# Uncomment and set exact Tailscale Serve HTTPS origin for remote browser sessions:
+# Environment=LLAMREI_REMOTE_ORIGIN=https://your-machine.tailnet.ts.net
+ExecStart=/usr/bin/env node server/index.ts
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=default.target
