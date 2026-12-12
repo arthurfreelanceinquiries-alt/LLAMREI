@@ -6,9 +6,15 @@ import path from 'node:path';
 import test from 'node:test';
 import { closeDb, initDatabase } from '../db/connection.ts';
 
-const PLUGIN_DIR = '/home/arthurreezan/.gemini/config/plugins/arthur-hq';
+const PLUGIN_DIR =
+  process.env.ARTHUR_HQ_PLUGIN_DIR?.trim() || path.join(os.homedir(), '.gemini', 'config', 'plugins', 'arthur-hq');
 const HOOKS_JSON = path.join(PLUGIN_DIR, 'hooks.json');
 const SAFETY_GUARD_PY = path.join(PLUGIN_DIR, 'scripts', 'safety_guard.py');
+const IS_PORTABLE_CI_RUNNER = process.env.CI === 'true' || !fs.existsSync('/home/arthurreezan');
+
+function hasLocalArthurHqPlugin(): boolean {
+  return fs.existsSync(HOOKS_JSON) && fs.existsSync(SAFETY_GUARD_PY);
+}
 
 function runSafetyGuard(payload: unknown, envOverrides: Record<string, string | undefined>) {
   const env: NodeJS.ProcessEnv = { ...process.env };
@@ -31,7 +37,11 @@ function runSafetyGuard(payload: unknown, envOverrides: Record<string, string | 
   return JSON.parse(stdout.trim()) as { decision: string; reason?: string };
 }
 
-test('timestamped backups exist and hooks.json matches run_command plus file mutation tools', () => {
+test('timestamped backups exist and hooks.json matches run_command plus file mutation tools', (t) => {
+  if (!hasLocalArthurHqPlugin() && IS_PORTABLE_CI_RUNNER) {
+    t.skip('Local ~/.gemini/config/plugins/arthur-hq absent on portable/CI runner');
+    return;
+  }
   const rootFiles = fs.readdirSync(PLUGIN_DIR);
   const scriptFiles = fs.readdirSync(path.join(PLUGIN_DIR, 'scripts'));
   assert.equal(
@@ -65,6 +75,10 @@ test('timestamped backups exist and hooks.json matches run_command plus file mut
 });
 
 test('safety_guard.py enforces domain boundaries, blocks traversal/symlink/prefix/shell escapes, logs to SQLite, and keeps force_ask', (t) => {
+  if (!hasLocalArthurHqPlugin() && IS_PORTABLE_CI_RUNNER) {
+    t.skip('Local ~/.gemini/config/plugins/arthur-hq absent on portable/CI runner');
+    return;
+  }
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'llamrei-guard-test-'));
   const skripsiDir = path.join(dir, 'skripsi');
   const siblingEvilDir = path.join(dir, 'skripsi-evil');

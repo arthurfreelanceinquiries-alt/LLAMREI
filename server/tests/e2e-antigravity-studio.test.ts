@@ -223,31 +223,35 @@ test('E2E integration: dispatch + live SSE + OfficeCode 3-step lifecycle + same-
   assert.equal(retryHealth.queuedCount, 0);
 
   // 5. Offline OfficeCode + safety_guard.py out-of-domain block logged cleanly
-  configureOfficeCodeBridgeForTests({ baseUrl: 'http://127.0.0.1:1', timeoutMs: 60 });
-  const guardOut = execFileSync(
-    'python3',
-    ['/home/arthurreezan/.gemini/config/plugins/arthur-hq/scripts/safety_guard.py'],
-    {
-      input: JSON.stringify({
-        cwd: wsPlatform,
-        toolCall: { id: 'g1', name: 'write_to_file', args: { TargetFile: path.join(wsOutside, 'leak.ts') } },
-      }),
-      env: {
-        ...process.env,
-        LLAMREI_AGENT: 'skripsi-specialist',
-        LLAMREI_DOMAIN: 'skripsi',
-        LLAMREI_ALLOWED_DIRS: wsPlatform,
-        LLAMREI_DB_PATH: dbPath,
-        LLAMREI_SESSION_ID: 'sess_main',
+  const safetyGuardPath = path.join(os.homedir(), '.gemini', 'config', 'plugins', 'arthur-hq', 'scripts', 'safety_guard.py');
+  const isPortableCiRunner = process.env.CI === 'true' || !fs.existsSync('/home/arthurreezan');
+  if (fs.existsSync(safetyGuardPath) || !isPortableCiRunner) {
+    configureOfficeCodeBridgeForTests({ baseUrl: 'http://127.0.0.1:1', timeoutMs: 60 });
+    const guardOut = execFileSync(
+      'python3',
+      [safetyGuardPath],
+      {
+        input: JSON.stringify({
+          cwd: wsPlatform,
+          toolCall: { id: 'g1', name: 'write_to_file', args: { TargetFile: path.join(wsOutside, 'leak.ts') } },
+        }),
+        env: {
+          ...process.env,
+          LLAMREI_AGENT: 'skripsi-specialist',
+          LLAMREI_DOMAIN: 'skripsi',
+          LLAMREI_ALLOWED_DIRS: wsPlatform,
+          LLAMREI_DB_PATH: dbPath,
+          LLAMREI_SESSION_ID: 'sess_main',
+        },
+        encoding: 'utf8',
       },
-      encoding: 'utf8',
-    },
-  );
-  assert.equal(JSON.parse(guardOut).decision, 'deny');
-  const blockedRows = db
-    .prepare("SELECT * FROM agent_audit_logs WHERE tool_name = 'domain_guard_blocked' AND status = 'failed'")
-    .all();
-  assert.equal(blockedRows.length, 1);
+    );
+    assert.equal(JSON.parse(guardOut).decision, 'deny');
+    const blockedRows = db
+      .prepare("SELECT * FROM agent_audit_logs WHERE tool_name = 'domain_guard_blocked' AND status = 'failed'")
+      .all();
+    assert.equal(blockedRows.length, 1);
+  }
 
   // 6. Dashboard approval + undo lifecycle emits mirror events cleanly without throwing
   const approvalTurn = await handleLlamreiPrompt({
