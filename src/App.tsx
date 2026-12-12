@@ -1,22 +1,14 @@
 import { X } from 'lucide-react';
 import { lazy, useCallback, useEffect, useRef, useState } from 'react';
-import { CalendarAndAlarmView, type CalendarTarget } from './components/alarms/CalendarAndAlarmView';
+import type { CalendarTarget } from './components/alarms/CalendarAndAlarmView';
 import { HardAlarmOverlayModal } from './components/alarms/HardAlarmOverlayModal';
-import { ClickUpWorkspaceView } from './components/clickup/ClickUpWorkspaceView';
 import { TaskDetailDrawer } from './components/clickup/TaskDetailDrawer';
-import { GoalsAndLifeOsView } from './components/goals/GoalsAndLifeOsView';
 import { LeftClickUpSidebar } from './components/layout/LeftClickUpSidebar';
 import { RightLlamreiDrawer, type CopilotDraft } from './components/layout/RightLlamreiDrawer';
 import { TopCommandBar } from './components/layout/TopCommandBar';
-import { ScheduledChatCenter } from './components/messaging/ScheduledChatCenter';
-import { WaTagInboxView } from './components/messaging/WaTagInboxView';
 import { CommandPaletteModal } from './components/modals/CommandPaletteModal';
-import { SettingsModal } from './components/modals/SettingsModal';
 import { MorningBentoView } from './components/morning/MorningBentoView';
-import { PhoneHubView, type PhoneCommandFeedback } from './components/phonehub/PhoneHubView';
-import { TradingJournalView } from './components/trader/TradingJournalView';
-import { IntegrationsHubView } from './components/integrations/IntegrationsHubView';
-import { StudioView } from './components/studio/StudioView';
+import type { PhoneCommandFeedback } from './components/phonehub/PhoneHubView';
 import { FocusedChatModal } from './components/watags/FocusedChatModal';
 import { Control } from './components/ui/Control';
 import { DialogPanel } from './components/ui/DialogPanel';
@@ -50,6 +42,22 @@ import type {
 const MemoryVault = lazy(() => import('./components/memory/MemoryVault').then(({ MemoryVault }) => ({ default: MemoryVault })));
 const InboxView = lazy(() => import('./components/inbox/InboxView').then(({ InboxView }) => ({ default: InboxView })));
 const AutomationCenter = lazy(() => import('./components/automation/AutomationCenter').then(({ AutomationCenter }) => ({ default: AutomationCenter })));
+const MediaControlsDialog = lazy(() => import('./components/media/MediaControlsDialog').then(({ MediaControlsDialog }) => ({ default: MediaControlsDialog })));
+const ClickUpWorkspaceView = lazy(() => import('./components/clickup/ClickUpWorkspaceView').then(({ ClickUpWorkspaceView }) => ({ default: ClickUpWorkspaceView })));
+const CalendarAndAlarmView = lazy(() => import('./components/alarms/CalendarAndAlarmView').then(({ CalendarAndAlarmView }) => ({ default: CalendarAndAlarmView })));
+const PhoneHubView = lazy(() => import('./components/phonehub/PhoneHubView').then(({ PhoneHubView }) => ({ default: PhoneHubView })));
+const ScheduledChatCenter = lazy(() => import('./components/messaging/ScheduledChatCenter').then(({ ScheduledChatCenter }) => ({ default: ScheduledChatCenter })));
+const WaTagInboxView = lazy(() => import('./components/messaging/WaTagInboxView').then(({ WaTagInboxView }) => ({ default: WaTagInboxView })));
+const TradingJournalView = lazy(() => import('./components/trader/TradingJournalView').then(({ TradingJournalView }) => ({ default: TradingJournalView })));
+const GoalsAndLifeOsView = lazy(() => import('./components/goals/GoalsAndLifeOsView').then(({ GoalsAndLifeOsView }) => ({ default: GoalsAndLifeOsView })));
+const StudioView = lazy(() => import('./components/studio/StudioView').then(({ StudioView }) => ({ default: StudioView })));
+const IntegrationsHubView = lazy(() => import('./components/integrations/IntegrationsHubView').then(({ IntegrationsHubView }) => ({ default: IntegrationsHubView })));
+const AcademicView = lazy(() => import('./components/academic/AcademicView').then(({ AcademicView }) => ({ default: AcademicView })));
+const FinanceView = lazy(() => import('./components/finance/FinanceView').then(({ FinanceView }) => ({ default: FinanceView })));
+const CrmView = lazy(() => import('./components/crm/CrmView').then(({ CrmView }) => ({ default: CrmView })));
+const ResearchDocsView = lazy(() => import('./components/research/ResearchDocsView').then(({ ResearchDocsView }) => ({ default: ResearchDocsView })));
+const SystemHealthView = lazy(() => import('./components/system/SystemHealthView').then(({ SystemHealthView }) => ({ default: SystemHealthView })));
+const SettingsModal = lazy(() => import('./components/modals/SettingsModal').then(({ SettingsModal }) => ({ default: SettingsModal })));
 
 function DashboardShell() {
   const [data, setData] = useState<BootstrapPayload | null>(null);
@@ -81,6 +89,20 @@ function DashboardShell() {
   const [liveUpdates, setLiveUpdates] = useState(true);
   const [inboxVersion, setInboxVersion] = useState(0);
   const [automationVersion, setAutomationVersion] = useState(0);
+  const [mediaOpen, setMediaOpen] = useState(false);
+  const [activeMedia, setActiveMedia] = useState({ screen: false, camera: false });
+  const [micOptedIn, setMicOptedIn] = useState(false);
+  const [micActive, setMicActive] = useState(false);
+  const [speakingActive, setSpeakingActive] = useState(false);
+
+  const syncMediaPermissions = useCallback(async () => {
+    try {
+      const state = await apiRequest<{ permissions?: { microphone?: { optedIn?: boolean } } }>('/api/media/state');
+      setMicOptedIn(state?.permissions?.microphone?.optedIn === true);
+    } catch {
+      // ignore transient error
+    }
+  }, []);
 
   useEffect(() => {
     const query = window.matchMedia('(min-width: 1024px)');
@@ -120,7 +142,8 @@ function DashboardShell() {
 
   useEffect(() => {
     void loadBootstrap().catch(() => setBootstrapError(true));
-  }, [loadBootstrap]);
+    void syncMediaPermissions();
+  }, [loadBootstrap, syncMediaPermissions]);
 
   // Global Keyboard Shortcuts (Cmd+K for Command Palette, Cmd+J for Copilot)
   useEffect(() => {
@@ -152,8 +175,20 @@ function DashboardShell() {
     });
     es.addEventListener('open', () => {
       setLiveUpdates(true);
-      if (disconnected) { refresh(); refreshInbox(); refreshAutomation(); }
+      if (disconnected) { refresh(); refreshInbox(); refreshAutomation(); void syncMediaPermissions(); }
       disconnected = false;
+    });
+    es.addEventListener('media:update', (ev) => {
+      try {
+        const payload = JSON.parse((ev as MessageEvent).data) as { permissions?: { microphone?: { optedIn?: boolean } } };
+        if (payload?.permissions?.microphone) {
+          setMicOptedIn(payload.permissions.microphone.optedIn === true);
+          return;
+        }
+      } catch {
+        // fallback to full fetch
+      }
+      void syncMediaPermissions();
     });
     for (const event of ['wa:message', 'wa:imported', 'wa:status', 'wa:tag_mention', 'phone:notification', 'phone:notification_updated', 'phone:notification_dismissed', 'chat:update', 'chat:dispatched', 'composio:update']) {
       es.addEventListener(event, refreshInbox);
@@ -409,6 +444,11 @@ function DashboardShell() {
         connectedAppsCount={connectedAppsCount}
         allowCloudContext={data.settings.ai_allow_cloud_chat_context === true}
         draft={copilotDraft}
+        activeMedia={activeMedia}
+        micOptedIn={micOptedIn}
+        onOpenMediaControls={() => setMediaOpen(true)}
+        onSpeakingChange={setSpeakingActive}
+        onListeningChange={setMicActive}
         onDraftLoaded={clearCopilotDraft}
         pendingContext={pendingContext}
         onClearContext={(expected) => setPendingContext((current) => expected && current !== expected ? current : null)}
@@ -468,12 +508,14 @@ function DashboardShell() {
         nextAlarm={data.nextAlarm}
         device={data.phoneHub.devices[0] ?? null}
         baileysStatus={data.baileys}
+        mediaActive={{ mic: micActive, screen: activeMedia.screen, camera: activeMedia.camera, speaking: speakingActive }}
         isCopilotOpen={copilotOpen}
         isNavigationOpen={isCompact ? navigationOpen : desktopSidebar}
         onToggleNavigation={() => isCompact ? setNavigationOpen((open) => !open) : setDesktopSidebar((open) => !open)}
         onToggleCopilot={toggleCopilot}
         onOpenCommandPalette={() => setCmdOpen(true)}
         onOpenSettings={() => setSettingsOpen(true)}
+        onOpenMediaControls={() => setMediaOpen(true)}
         onOpenAlarms={() => data.nextAlarm
           ? openCalendarTarget({ kind: 'alarm', id: data.nextAlarm.id })
           : navigateTab('calendar')}
@@ -586,6 +628,7 @@ function DashboardShell() {
             />
           )}
 
+          <WorkspaceSection key={activeTab}>
           {activeTab === 'clickup' && (
             <ClickUpWorkspaceView
               spaces={data.workspace.spaces}
@@ -649,6 +692,10 @@ function DashboardShell() {
                 await apiRequest(`/api/calendar-alarms/events/${eventId}/move`, { method: 'PATCH', body: { startAt } });
                 await refreshAfterMutation();
               }}
+              onDeleteCalendarEvent={async (eventId) => {
+                await apiRequest(`/api/calendar-alarms/events/${encodeURIComponent(eventId)}`, { method: 'DELETE' });
+                await refreshAfterMutation();
+              }}
               onCreateAlarm={async (input) => {
                 await apiRequest('/api/calendar-alarms/alarms', { method: 'POST', body: input });
                 await refreshAfterMutation();
@@ -670,6 +717,11 @@ function DashboardShell() {
               onDismissAlarm={async (id) => {
                 await apiRequest(`/api/calendar-alarms/alarms/${id}/dismiss`, { method: 'POST', body: {} });
                 setRingingAlarm(null);
+                await refreshAfterMutation();
+              }}
+              onDeleteAlarm={async (id) => {
+                await apiRequest(`/api/calendar-alarms/alarms/${encodeURIComponent(id)}`, { method: 'DELETE' });
+                if (ringingAlarm?.id === id) setRingingAlarm(null);
                 await refreshAfterMutation();
               }}
               onSyncNotion={async () => {
@@ -934,6 +986,7 @@ function DashboardShell() {
           {activeTab === 'journal' && (
             <TradingJournalView
               journal={data.tradingJournal}
+              todayCheckIn={data.kpis.todayCheckIn}
               onCreateEntry={async (input) => {
                 await apiRequest('/api/journal', { method: 'POST', body: input });
                 await loadBootstrap();
@@ -942,9 +995,18 @@ function DashboardShell() {
                 await apiRequest(`/api/journal/${id}`, { method: 'DELETE' });
                 await loadBootstrap();
               }}
+              onRefreshJournal={loadBootstrap}
               onAskLlamreiPattern={prepareCopilotDraft}
             />
           )}
+
+          {activeTab === 'academic' && <AcademicView onAskJarvis={prepareCopilotDraft} />}
+
+          {activeTab === 'finance' && <FinanceView />}
+
+          {activeTab === 'crm' && <CrmView onPrepareDraft={prepareCopilotDraft} />}
+
+          {activeTab === 'research' && <ResearchDocsView onAskJarvis={prepareCopilotDraft} />}
 
           {activeTab === 'goals' && (
             <GoalsAndLifeOsView
@@ -1013,6 +1075,9 @@ function DashboardShell() {
               onAskJarvis={prepareCopilotDraft}
             />
           )}
+
+          {activeTab === 'system' && <SystemHealthView onOpenSettings={() => setSettingsOpen(true)} />}
+          </WorkspaceSection>
         </main>
 
         {/* RIGHT JARVIS // LLAMREI CO-COMMANDER DRAWER */}
@@ -1149,27 +1214,43 @@ function DashboardShell() {
         </DialogPanel>
       )}
 
-      <SettingsModal
-        key={settingsOpen ? 'settings-open' : 'settings-closed'}
-        open={settingsOpen}
-        onClose={() => setSettingsOpen(false)}
-        settings={data.settings}
-        secretStatus={data.secretStatus}
-        aiProviders={data.aiProviders}
-        aiBudget={data.aiBudget}
-        onSaveSettings={async (patch) => {
-          await apiRequest('/api/settings', { method: 'PATCH', body: patch });
-          await refreshAfterMutation();
-        }}
-        onSaveSecret={async (key, value) => {
-          await apiRequest('/api/settings/secrets', { method: 'POST', body: { key, value } });
-          await refreshAfterMutation();
-        }}
-        onRefreshProviders={async () => {
-          await apiRequest('/api/ai/providers/refresh', { method: 'POST', body: {} });
-          await loadBootstrap();
-        }}
-      />
+      {settingsOpen && (
+        <WorkspaceSection>
+          <SettingsModal
+            key="settings-open"
+            open={settingsOpen}
+            onClose={() => setSettingsOpen(false)}
+            settings={data.settings}
+            secretStatus={data.secretStatus}
+            aiProviders={data.aiProviders}
+            aiBudget={data.aiBudget}
+            onSaveSettings={async (patch) => {
+              await apiRequest('/api/settings', { method: 'PATCH', body: patch });
+              await refreshAfterMutation();
+            }}
+            onSaveSecret={async (key, value) => {
+              await apiRequest('/api/settings/secrets', { method: 'POST', body: { key, value } });
+              await refreshAfterMutation();
+            }}
+            onRefreshProviders={async () => {
+              await apiRequest('/api/ai/providers/refresh', { method: 'POST', body: {} });
+              await loadBootstrap();
+            }}
+          />
+        </WorkspaceSection>
+      )}
+
+      {mediaOpen && (
+        <WorkspaceSection>
+          <MediaControlsDialog
+            open={mediaOpen}
+            onClose={() => setMediaOpen(false)}
+            onAttachContext={(prompt, ctx) => prepareCopilotDraft(prompt, ctx)}
+            onActiveMediaChange={setActiveMedia}
+            onPermissionsChange={(permissions) => setMicOptedIn(permissions.microphone?.optedIn === true)}
+          />
+        </WorkspaceSection>
+      )}
 
       {focusedChatJid !== null && (() => {
         const activeThread =

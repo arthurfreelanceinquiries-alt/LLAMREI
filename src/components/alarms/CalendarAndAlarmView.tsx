@@ -18,12 +18,13 @@ interface Props extends AlarmActions {
   target?: CalendarTarget;
   onCreateCalendarEvent: (input: CalendarEventInput) => Promise<void>;
   onMoveCalendarEvent: (eventId: string, newStartAt: string) => Promise<void>;
+  onDeleteCalendarEvent: (eventId: string) => Promise<void>;
   onSyncNotion: () => Promise<{ note: string }>;
   onOpenTask: (taskId: string) => void;
 }
 
 export function CalendarAndAlarmView({
-  calendarEvents, alarms, tasks, target, onCreateCalendarEvent, onMoveCalendarEvent, onSyncNotion, onOpenTask, ...alarmActions
+  calendarEvents, alarms, tasks, target, onCreateCalendarEvent, onMoveCalendarEvent, onDeleteCalendarEvent, onSyncNotion, onOpenTask, ...alarmActions
 }: Props) {
   const [section, setSection] = useState<'calendar' | 'alarms'>(() => target?.kind === 'alarm' ? 'alarms' : 'calendar');
   const [now, setNow] = useState(() => new Date());
@@ -73,6 +74,7 @@ export function CalendarAndAlarmView({
           initialEventId={target?.kind === 'event' ? target.id : undefined}
           onCreateCalendarEvent={onCreateCalendarEvent}
           onMoveCalendarEvent={onMoveCalendarEvent}
+          onDeleteCalendarEvent={onDeleteCalendarEvent}
           onOpenTask={onOpenTask}
         />
       ) : (

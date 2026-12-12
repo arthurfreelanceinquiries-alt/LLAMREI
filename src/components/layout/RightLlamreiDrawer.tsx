@@ -1,12 +1,15 @@
-import { Bot, History, Mic, Send, Settings2, Square, Volume2, VolumeX, X } from 'lucide-react';
+import { Bot, Camera, History, Mic, Send, Settings2, Sparkles, Square, Volume2, VolumeX, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { MAX_AGENT_PROMPT_CHARS, type AgentProgress, type AgentSource } from '../../../shared/ai-protocol';
+import type { JarvisOrbState } from '../../../shared/media';
 import { aiProviderLabels } from '../../lib/ai-provider-options';
 import type { AgentReply, AgentRequest, AgentRequestControls } from '../../lib/agent-client';
 import { formatWibStamp } from '../../lib/calendar-time';
+import { reportVoiceTelemetry } from '../../lib/media-client';
 import { usePendingAction } from '../../lib/use-pending-action';
-import { isVoiceRecognitionSupported, speakLlamreiReply, startVoiceDictation } from '../../lib/voice';
+import { isVoiceRecognitionSupported, speakLlamreiReply, startVoiceDictation, stopLlamreiSpeech } from '../../lib/voice';
 import type { AiProviderCatalogSummary, AiProviderId, ApprovalCard, AuditLogItem, ChatMessageItem } from '../../types/llamrei';
+import { JarvisOrb } from '../media/JarvisOrb';
 import { Control } from '../ui/Control';
 
 export interface CopilotDraft {
@@ -21,6 +24,11 @@ interface Props {
   allowCloudContext: boolean;
   pendingContext: Record<string, unknown> | null;
   draft?: CopilotDraft | null;
+  activeMedia?: { screen: boolean; camera: boolean };
+  micOptedIn?: boolean;
+  onOpenMediaControls?: () => void;
+  onSpeakingChange?: (speaking: boolean) => void;
+  onListeningChange?: (listening: boolean) => void;
   onDraftLoaded: () => void;
   onClearContext: (expected?: Record<string, unknown>) => void;
   onSendPrompt: (request: AgentRequest, controls: AgentRequestControls) => Promise<AgentReply>;
@@ -31,7 +39,14 @@ interface Props {
   onClose: () => void;
 }
 
-const undoKinds = new Set(['revert_scheduled_message', 'delete_task', 'delete_created_event', 'restore_task_alarm', 'restore_schedule']);
+const undoKinds = new Set([
+  'revert_scheduled_message',
+  'delete_task',
+  'delete_created_event',
+  'restore_task_alarm',
+  'restore_schedule',
+  'restore_calendar_and_alarms',
+]);
 const actionStatus: Record<string, string> = {
   pending_approval: 'Perlu persetujuan',
   executing: 'Sedang diproses',
@@ -88,19 +103,25 @@ function stageLabel(stage: Extract<AgentProgress, { type: 'state' }>): string {
 
 export function RightLlamreiDrawer({
   messages, auditLogs, aiProviders, connectedAppsCount = 0, allowCloudContext,
-  pendingContext, draft, onDraftLoaded, onClearContext, onSendPrompt, onApproveAudit, onUndoAudit,
+  pendingContext, draft, activeMedia, micOptedIn = false, onOpenMediaControls, onSpeakingChange, onListeningChange,
+  onDraftLoaded, onClearContext, onSendPrompt, onApproveAudit, onUndoAudit,
   onOpenIntegrations, onOpenMemory, onClose,
 }: Props) {
   const [input, setInput] = useState(() => draft?.prompt ?? '');
   const [view, setView] = useState<'chat' | 'audit'>('chat');
   const [configOpen, setConfigOpen] = useState(false);
+  const [orbMode, setOrbMode] = useState(() => {
+    try { return localStorage.getItem('llamrei_jarvis_orb') === 'true'; } catch { return false; }
+  });
   const [listening, setListening] = useState(false);
   const [ttsEnabled, setTtsEnabled] = useState(false);
+  const [ttsSpeaking, setTtsSpeaking] = useState(false);
+  const [wakePhraseOnly, setWakePhraseOnly] = useState(false);
   const [voiceNote, setVoiceNote] = useState('');
   const [providerOverride, setProviderOverride] = useState<AiProviderId>();
   const [modelOverride, setModelOverride] = useState('');
   const [useMemory, setUseMemory] = useState(false);
-  const [pending, setPending] = useState<{ prompt: string; text: string; label: string }>();
+  const [pending, setPending] = useState<{ prompt: string; text: string; label: string; stage?: 'routing' | 'tools' | 'answering' }>();
   const [feedback, setFeedback] = useState<{ text: string; error?: boolean }>();
   const [retryPrompt, setRetryPrompt] = useState<{ prompt: string; requestId: string }>();
   const stopVoice = useRef<(() => void) | null>(null);
@@ -109,6 +130,10 @@ export function RightLlamreiDrawer({
   const scroller = useRef<HTMLDivElement>(null);
   const followLatest = useRef(true);
   const composer = useRef<HTMLTextAreaElement>(null);
+  const speakingCbRef = useRef(onSpeakingChange);
+  const listeningCbRef = useRef(onListeningChange);
+  speakingCbRef.current = onSpeakingChange;
+  listeningCbRef.current = onListeningChange;
   const audit = usePendingAction();
   const selectedProvider = providerOverride ?? aiProviders?.activeProvider ?? 'auto';
   const provider = aiProviders?.providers.find((item) => item.id === selectedProvider);
@@ -117,12 +142,47 @@ export function RightLlamreiDrawer({
   const lastMessage = messages.at(-1);
   const assistantName = aiProviders?.assistantPersona === 'llamrei' ? 'LLAMREI' : 'JARVIS';
 
+  const orbState: JarvisOrbState = feedback?.error
+    ? 'error'
+    : listening
+      ? 'listening'
+      : pending?.stage === 'tools'
+        ? 'acting'
+        : pending
+          ? 'thinking'
+          : ttsSpeaking
+            ? 'speaking'
+            : 'idle';
+
+  useEffect(() => {
+    try { localStorage.setItem('llamrei_jarvis_orb', String(orbMode)); } catch { /* ignore */ }
+  }, [orbMode]);
+
+  useEffect(() => {
+    onSpeakingChange?.(ttsSpeaking);
+  }, [ttsSpeaking, onSpeakingChange]);
+
+  useEffect(() => {
+    onListeningChange?.(listening);
+  }, [listening, onListeningChange]);
+
+  useEffect(() => {
+    if (!micOptedIn && listening) {
+      stopVoice.current?.();
+      setListening(false);
+      setVoiceNote('Izin mikrofon dicabut — dikte dihentikan.');
+    }
+  }, [micOptedIn, listening]);
+
   useEffect(() => {
     if (!draft) return;
+    stopLlamreiSpeech(true);
     setInput(draft.prompt);
     setFeedback(undefined);
     setView('chat');
-    composer.current?.focus();
+    if (!document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]')) {
+      composer.current?.focus();
+    }
     onDraftLoaded();
   }, [draft, onDraftLoaded]);
 
@@ -133,13 +193,18 @@ export function RightLlamreiDrawer({
   useEffect(() => {
     if (!ttsEnabled || lastMessage?.role !== 'assistant' || lastSpoken.current === lastMessage.id) return;
     lastSpoken.current = lastMessage.id;
-    speakLlamreiReply(lastMessage.content);
+    speakLlamreiReply(lastMessage.content, {
+      onStateChange: setTtsSpeaking,
+      onMetric: (sample) => { void reportVoiceTelemetry(sample).catch(() => undefined); },
+    });
   }, [ttsEnabled, lastMessage]);
 
   useEffect(() => () => {
     activeRequest.current?.abort();
     stopVoice.current?.();
-    window.speechSynthesis?.cancel();
+    stopLlamreiSpeech(true);
+    speakingCbRef.current?.(false);
+    listeningCbRef.current?.(false);
   }, []);
 
   async function submitPrompt() {
@@ -149,12 +214,13 @@ export function RightLlamreiDrawer({
       setFeedback({ error: true, text: `Pesan dapat memuat hingga ${MAX_AGENT_PROMPT_CHARS} karakter.` });
       return;
     }
+    stopLlamreiSpeech(true);
     const request = new AbortController();
     const requestId = retryPrompt?.prompt === prompt ? retryPrompt.requestId : crypto.randomUUID();
     activeRequest.current = request;
     followLatest.current = true;
     setFeedback(undefined);
-    setPending({ prompt, text: '', label: 'Menyiapkan balasan…' });
+    setPending({ prompt, text: '', label: 'Menyiapkan balasan…', stage: 'routing' });
     try {
       const result = await onSendPrompt({
         prompt, requestId, contextAttachment: pendingContext, providerOverride: selectedProvider, modelOverride: selectedModel || undefined, useMemory,
@@ -166,7 +232,7 @@ export function RightLlamreiDrawer({
             if (!current) return current;
             return progress.type === 'delta'
               ? { ...current, text: current.text + progress.text }
-              : { ...current, text: '', label: stageLabel(progress) };
+              : { ...current, text: '', label: stageLabel(progress), stage: progress.stage };
           });
         },
       });
@@ -193,13 +259,23 @@ export function RightLlamreiDrawer({
       stopVoice.current?.();
       return;
     }
+    if (!micOptedIn) {
+      stopLlamreiSpeech(true);
+      setVoiceNote('Izin mikrofon belum diaktifkan (default-deny). Aktifkan di Kontrol Suara & Visi.');
+      return;
+    }
     setVoiceNote('');
     setListening(true);
     try {
       stopVoice.current = startVoiceDictation((transcript) => setInput(transcript), setVoiceNote, () => {
         setListening(false);
         stopVoice.current = null;
-        composer.current?.focus();
+        if (!document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]')) {
+          composer.current?.focus();
+        }
+      }, {
+        wakePhraseOnly,
+        onMetric: (sample) => { void reportVoiceTelemetry(sample).catch(() => undefined); },
       });
     } catch {
       setListening(false);
@@ -220,8 +296,13 @@ export function RightLlamreiDrawer({
             <h2 className="font-semibold">{assistantName}</h2>
             <p className="text-xs text-[var(--text-secondary)]">{useMemory ? 'Memori lokal' : allowCloudContext ? 'Akses konteks cloud diizinkan' : 'Konteks lokal'}</p>
           </div>
+          {ttsSpeaking && (
+            <Control aria-label="Hentikan suara asisten" title="Hentikan suara asisten" className="ds-control--outline" onClick={() => stopLlamreiSpeech(true)}>
+              <Square aria-hidden="true" />
+            </Control>
+          )}
           <Control aria-label="Bacakan balasan" title="Bacakan balasan" aria-pressed={ttsEnabled} onClick={() => {
-            if (ttsEnabled) window.speechSynthesis?.cancel();
+            if (ttsEnabled) stopLlamreiSpeech(true);
             setTtsEnabled(!ttsEnabled);
           }}>{ttsEnabled ? <Volume2 aria-hidden="true" /> : <VolumeX aria-hidden="true" />}</Control>
           <Control aria-label="Tutup JARVIS" onClick={onClose}><X aria-hidden="true" /></Control>
@@ -229,8 +310,27 @@ export function RightLlamreiDrawer({
         <div className="mt-2 flex flex-wrap gap-1">
           <Control className="ds-segment" aria-pressed={view === 'chat'} onClick={() => setView('chat')}>Percakapan</Control>
           <Control className="ds-segment" aria-pressed={view === 'audit'} onClick={() => setView('audit')}><History aria-hidden="true" /> Riwayat aksi</Control>
+          <Control aria-label="Mode Orb JARVIS" aria-pressed={orbMode} title="Mode Orb JARVIS" onClick={() => setOrbMode(!orbMode)}><Sparkles aria-hidden="true" /></Control>
+          {onOpenMediaControls && (
+            <Control aria-label="Kontrol Suara, Layar & Kamera" title="Kontrol Suara, Layar & Kamera" onClick={onOpenMediaControls}>
+              <Camera aria-hidden="true" />
+            </Control>
+          )}
           <Control aria-label="Pilihan model" aria-expanded={configOpen} title="Pilihan model" onClick={() => setConfigOpen(!configOpen)}><Settings2 aria-hidden="true" /></Control>
         </div>
+        {(listening || ttsSpeaking || activeMedia?.screen || activeMedia?.camera) && (
+          <div role="status" className="mt-2 flex flex-wrap items-center gap-1.5 rounded-lg border border-[var(--border-accent)] bg-[var(--accent-soft)] px-2.5 py-1 text-xs text-[var(--text-primary)]">
+            {listening && <span>● Mikrofon mendengar</span>}
+            {ttsSpeaking && <span>● Berbicara</span>}
+            {activeMedia?.screen && <span>● Layar aktif</span>}
+            {activeMedia?.camera && <span>● Kamera aktif</span>}
+          </div>
+        )}
+        {orbMode && (
+          <div className="mt-2">
+            <JarvisOrb state={orbState} />
+          </div>
+        )}
         {configOpen && (
           <div className="mt-2 space-y-2 rounded-lg bg-[var(--bg-elevated)] p-3">
             <label className="ds-label">Penyedia
@@ -249,6 +349,10 @@ export function RightLlamreiDrawer({
                 </select>
               </label>
             )}
+            <label className="flex min-h-9 items-center gap-2 text-xs text-[var(--text-secondary)]">
+              <input type="checkbox" checked={wakePhraseOnly} onChange={(event) => setWakePhraseOnly(event.target.checked)} />
+              Wajibkan kata pemicu (&quot;Hai JARVIS&quot;) saat dikte
+            </label>
             <Control className="ds-control--outline" onClick={onOpenIntegrations}>Integrasi ({connectedAppsCount})</Control>
           </div>
         )}
@@ -310,7 +414,7 @@ export function RightLlamreiDrawer({
                       <p className={`text-xs font-semibold ${card.status === 'pending_approval' ? 'text-[var(--warning)]' : 'text-[var(--text-secondary)]'}`}>{statusText(card)}</p>
                       <h3 className="text-sm font-semibold">{card.title}</h3>
                       <p className="whitespace-pre-wrap text-sm text-[var(--text-secondary)]">{card.summary}</p>
-                      {card.status === 'pending_approval' && card.args && (card.toolName === 'create_clickup_task' || card.toolName === 'set_task_alarm_and_calendar') && (
+                      {card.status === 'pending_approval' && card.args && (card.toolName === 'create_clickup_task' || card.toolName === 'set_task_alarm_and_calendar' || card.toolName === 'delete_calendar_and_alarms') && (
                         <details>
                           <summary className="flex min-h-11 cursor-pointer items-center text-xs font-medium text-[var(--text-secondary)]">Parameter aksi</summary>
                           <pre className="whitespace-pre-wrap rounded bg-[var(--bg-elevated)] p-2 text-xs [overflow-wrap:anywhere]">{JSON.stringify(card.args, null, 2)}</pre>
@@ -356,11 +460,18 @@ export function RightLlamreiDrawer({
           )}
           {!input && !pending && (
             <div className="flex flex-wrap gap-1">
-              <Control className="ds-control--outline" onClick={() => { setInput('Briefing pagi'); composer.current?.focus(); }}>Briefing pagi</Control>
-              <Control className="ds-control--outline" onClick={() => { setInput('Auto schedule hari ini'); composer.current?.focus(); }}>Susun jadwal</Control>
+              <Control className="ds-control--outline" onClick={() => { if (ttsSpeaking) stopLlamreiSpeech(true); setInput('Briefing pagi'); composer.current?.focus(); }}>Briefing pagi</Control>
+              <Control className="ds-control--outline" onClick={() => { if (ttsSpeaking) stopLlamreiSpeech(true); setInput('Auto schedule hari ini'); composer.current?.focus(); }}>Susun jadwal</Control>
             </div>
           )}
-          {voiceNote && <p className="ds-note" role="status">{voiceNote}</p>}
+          {voiceNote && (
+            <div className="ds-note flex flex-wrap items-center justify-between gap-2" role="status">
+              <span>{voiceNote}</span>
+              {!micOptedIn && onOpenMediaControls && (
+                <Control className="ds-control--outline" onClick={onOpenMediaControls}>Buka Kontrol Media</Control>
+              )}
+            </div>
+          )}
           {feedback && <p className="ds-note" role={feedback.error ? 'alert' : 'status'}>{feedback.text}</p>}
           <label className="flex min-h-9 items-center gap-2 text-xs text-[var(--text-secondary)]">
             <input type="checkbox" checked={useMemory} disabled={!!pending} onChange={(event) => setUseMemory(event.target.checked)} /> Gunakan memori lokal
@@ -373,11 +484,14 @@ export function RightLlamreiDrawer({
               rows={2}
               maxLength={MAX_AGENT_PROMPT_CHARS}
               value={input}
-              onChange={(event) => setInput(event.target.value)}
+              onChange={(event) => {
+                if (ttsSpeaking) stopLlamreiSpeech(true);
+                setInput(event.target.value);
+              }}
               placeholder={`Tanya ${assistantName}…`}
             />
             <div className="flex justify-between">
-              <Control aria-label={listening ? 'Hentikan dikte' : 'Dikte pesan'} aria-pressed={listening} title="Dikte pesan" disabled={!isVoiceRecognitionSupported()} onClick={toggleMic}>
+              <Control aria-label={listening ? 'Hentikan dikte' : 'Dikte pesan'} aria-pressed={listening} title={micOptedIn ? 'Dikte pesan' : 'Izin mikrofon nonaktif'} disabled={!isVoiceRecognitionSupported()} onClick={toggleMic}>
                 {listening ? <Square aria-hidden="true" /> : <Mic aria-hidden="true" />}
               </Control>
               {pending ? (

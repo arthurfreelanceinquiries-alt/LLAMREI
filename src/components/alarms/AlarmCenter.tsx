@@ -1,4 +1,4 @@
-import { AlarmClock, Bell, BellRing, Plus, Volume2, X } from 'lucide-react';
+import { AlarmClock, Bell, BellRing, Plus, Trash2, Volume2, X } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { alarmStatusLabels, alarmTime, isActiveAlarm } from '../../lib/alarm-state';
 import { playAlarmSample } from '../../lib/alarm-sound';
@@ -21,6 +21,7 @@ export interface AlarmActions {
   onRingAlarm: (alarmId: string) => Promise<void>;
   onSnoozeAlarm: (alarmId: string, minutes: number) => Promise<void>;
   onDismissAlarm: (alarmId: string) => Promise<void>;
+  onDeleteAlarm: (alarmId: string) => Promise<void>;
 }
 
 interface Props extends AlarmActions {
@@ -37,7 +38,7 @@ const sounds = {
   bell_classic: 'Bell Classic',
 } satisfies Record<AlarmReminderItem['sound_preset'], string>;
 
-function AlarmGroup({ title, alarms, kind, initialAlarmId, activeAction, onAction, onToggleAlarm, onRingAlarm, onDismissAlarm, onSnoozeAlarm }: {
+function AlarmGroup({ title, alarms, kind, initialAlarmId, activeAction, onAction, onToggleAlarm, onRingAlarm, onDismissAlarm, onSnoozeAlarm, onDeleteAlarm }: {
   title: string;
   alarms: AlarmReminderItem[];
   kind: AlarmReminderItem['kind'];
@@ -45,6 +46,7 @@ function AlarmGroup({ title, alarms, kind, initialAlarmId, activeAction, onActio
   activeAction: string | null;
   onAction: (id: string, run: () => Promise<void>) => Promise<void>;
 } & Omit<AlarmActions, 'onCreateAlarm'>) {
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const target = useRef<HTMLLIElement>(null);
   useEffect(() => {
     if (!target.current) return;
@@ -86,34 +88,63 @@ function AlarmGroup({ title, alarms, kind, initialAlarmId, activeAction, onActio
                   </div>
                   <span className={`rounded-md bg-[var(--bg-elevated)] px-2 py-1 text-xs font-medium ${ringing ? 'text-[var(--warning)]' : 'text-[var(--text-secondary)]'}`}>{statusLabel}</span>
                 </div>
-                {kind === 'hard_alarm' && (
-                  <div className="flex flex-wrap items-center gap-1">
-                    <Control
-                      aria-label={`Coba nada ${alarm.title}`}
-                      onClick={() => playAlarmSample(alarm.sound_preset)}
-                    ><Volume2 aria-hidden="true" /></Control>
-                    {ringing ? (
-                      <>
-                        <Control disabled={!!activeAction} onClick={() => void onAction(alarm.id, () => onSnoozeAlarm(alarm.id, 5))}>Tunda 5 mnt</Control>
-                        <Control disabled={!!activeAction} onClick={() => void onAction(alarm.id, () => onDismissAlarm(alarm.id))}>Hentikan</Control>
-                      </>
-                    ) : (
+                <div className="flex flex-wrap items-center gap-1">
+                  {kind === 'hard_alarm' && (
+                    <>
                       <Control
-                        aria-label={`Bunyikan alarm ${alarm.title} sekarang di browser`}
+                        aria-label={`Coba nada ${alarm.title}`}
+                        onClick={() => playAlarmSample(alarm.sound_preset)}
+                      ><Volume2 aria-hidden="true" /></Control>
+                      {ringing ? (
+                        <>
+                          <Control disabled={!!activeAction} onClick={() => void onAction(alarm.id, () => onSnoozeAlarm(alarm.id, 5))}>Tunda 5 mnt</Control>
+                          <Control disabled={!!activeAction} onClick={() => void onAction(alarm.id, () => onDismissAlarm(alarm.id))}>Hentikan</Control>
+                        </>
+                      ) : (
+                        <Control
+                          aria-label={`Bunyikan alarm ${alarm.title} sekarang di browser`}
+                          disabled={!!activeAction}
+                          onClick={() => void onAction(alarm.id, () => onRingAlarm(alarm.id))}
+                        >Bunyikan sekarang</Control>
+                      )}
+                      <Control
+                        className="ds-control--outline"
+                        aria-label={`${alarm.enabled === 1 ? 'Nonaktifkan' : 'Aktifkan'} alarm ${alarm.title}`}
                         disabled={!!activeAction}
-                        onClick={() => void onAction(alarm.id, () => onRingAlarm(alarm.id))}
-                      >Bunyikan sekarang</Control>
-                    )}
+                        onClick={() => void onAction(alarm.id, () => onToggleAlarm(alarm.id, alarm.enabled !== 1))}
+                      >
+                        {activeAction === alarm.id && confirmDeleteId !== alarm.id ? 'Memproses…' : alarm.enabled === 1 ? 'Nonaktifkan' : 'Aktifkan'}
+                      </Control>
+                    </>
+                  )}
+                  {confirmDeleteId === alarm.id ? (
+                    <>
+                      <Control
+                        className="ds-control--outline text-[var(--danger)]"
+                        aria-label={`Konfirmasi hapus ${alarm.title}`}
+                        disabled={!!activeAction}
+                        onClick={() => void onAction(alarm.id, async () => {
+                          await onDeleteAlarm(alarm.id);
+                          setConfirmDeleteId(null);
+                        })}
+                      >
+                        {activeAction === alarm.id ? 'Menghapus…' : 'Ya, hapus'}
+                      </Control>
+                      <Control
+                        className="ds-control--outline"
+                        disabled={!!activeAction}
+                        onClick={() => setConfirmDeleteId(null)}
+                      >Batal</Control>
+                    </>
+                  ) : (
                     <Control
-                      className="ds-control--outline"
-                      aria-label={`${alarm.enabled === 1 ? 'Nonaktifkan' : 'Aktifkan'} alarm ${alarm.title}`}
+                      className="ds-control--outline text-[var(--danger)]"
+                      aria-label={`Hapus ${alarm.kind === 'hard_alarm' ? 'alarm' : 'pengingat'} ${alarm.title}`}
                       disabled={!!activeAction}
-                      onClick={() => void onAction(alarm.id, () => onToggleAlarm(alarm.id, alarm.enabled !== 1))}
-                    >
-                      {activeAction === alarm.id ? 'Memproses…' : alarm.enabled === 1 ? 'Nonaktifkan' : 'Aktifkan'}
-                    </Control>
-                  </div>
-                )}
+                      onClick={() => setConfirmDeleteId(alarm.id)}
+                    ><Trash2 size={14} aria-hidden="true" /> Hapus</Control>
+                  )}
+                </div>
               </li>
             );
           })}

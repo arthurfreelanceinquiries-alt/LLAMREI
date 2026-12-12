@@ -55,6 +55,7 @@ const UNDO_KINDS = new Set([
   'delete_created_event',
   'restore_task_alarm',
   'restore_schedule',
+  'restore_calendar_and_alarms',
 ]);
 
 const ACTION_STATUS: Record<string, string> = {

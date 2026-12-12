@@ -8,15 +8,20 @@ import { getModelLatency } from './ai/provider-metrics.ts';
 import { getDb, initDatabase } from './db/connection.ts';
 import { routeAutomation } from './automation/http.ts';
 import { startAutomationWorker } from './automation/missions.ts';
+import { routeDomains } from './domains/http.ts';
 import { routeInbox } from './inbox/http.ts';
 import { createBrowserSessions } from './lib/browser-session.ts';
 import { HttpBadRequestError, readJsonBody, sendError, sendJson } from './lib/http.ts';
 import { sseBus } from './lib/sse.ts';
+import { routeMedia } from './media/http.ts';
 import { routeMemory } from './memory/http.ts';
 import { purgeExpiredMemory } from './memory/store.ts';
+import { routeSystemAndDevices } from './system/http.ts';
 import {
   createOrUpdateHardAlarm,
   createStandaloneCalendarEvent,
+  deleteAlarmOrReminder,
+  deleteCalendarEvent,
   dismissAlarm,
   getNextArmedAlarm,
   listAlarmsAndReminders,
@@ -48,7 +53,11 @@ import {
 import {
   applyAutoSchedulePlan,
   computeAutoScheduleForToday,
+  createLifeOsCustomMetric,
+  createLifeOsReview,
+  getLifeOsExtrasSnapshot,
   getRealDataKpis,
+  logLifeOsCustomMetric,
   saveDailyCheckIn,
   toggleHabitForToday,
   type MentalState,
@@ -60,7 +69,12 @@ import {
   syncNotionCalendarDatabase,
   toggleSaveNewsArticle,
 } from './services/market.service.ts';
-import { getMobileWidgetSnapshot, reconcileMobileMutations, type MobileMutationItem } from './services/mobile-widget.service.ts';
+import {
+  assertSnapshotDeviceAuthorized,
+  getMobileWidgetSnapshot,
+  reconcileMobileMutations,
+  type MobileMutationItem,
+} from './services/mobile-widget.service.ts';
 import {
   connectNectarLinkViaTailscale,
   dismissPhoneNotification,
@@ -124,7 +138,9 @@ import {
 import {
   createTradingJournalEntry,
   deleteTradingJournalEntry,
+  exportTradingJournalCsv,
   getTradingJournalState,
+  importTradingJournalCsv,
   type TradeDirection,
   type TradeEmotion,
   type TradeOutcome,
@@ -155,6 +171,7 @@ import {
   startOfficeCodeProcess,
   stopOfficeCodeProcess,
 } from './services/officecode-bridge.service.ts';
+import { startAntigravityIdeWatcher } from './services/antigravity-ide-watcher.service.ts';
 import { getAgentRoster } from './services/agent-roster.service.ts';
 import { dispatchAgents } from './services/agent-dispatch.service.ts';
 import type { AgentDispatchRequest } from '../shared/ai-protocol.ts';
@@ -192,11 +209,32 @@ function validScheduleRange(start: unknown, end?: unknown): boolean {
   return end == null || (typeof end === 'string' && Date.parse(end) >= Date.parse(start));
 }
 
-async function routeApi(req: IncomingMessage, res: ServerResponse, pathname: string): Promise<boolean> {
+async function routeApi(
+  req: IncomingMessage,
+  res: ServerResponse,
+  pathname: string,
+  auth: { directLocal: boolean; hasBearer: boolean },
+): Promise<boolean> {
   const method = req.method ?? 'GET';
   if (pathname === '/api/inbox' || pathname.startsWith('/api/inbox/')) return routeInbox(req, res, pathname);
   if (pathname === '/api/automation' || pathname.startsWith('/api/automation/')) return routeAutomation(req, res, pathname);
   if (pathname === '/api/memory' || pathname.startsWith('/api/memory/')) return routeMemory(req, res, pathname);
+  if (pathname === '/api/media' || pathname.startsWith('/api/media/')) return routeMedia(req, res, pathname);
+  if (
+    pathname === '/api/academic' || pathname.startsWith('/api/academic/') ||
+    pathname === '/api/finance' || pathname.startsWith('/api/finance/') ||
+    pathname === '/api/crm' || pathname.startsWith('/api/crm/') ||
+    pathname === '/api/research' || pathname.startsWith('/api/research/')
+  ) {
+    return routeDomains(req, res, pathname);
+  }
+  if (
+    pathname === '/api/system' || pathname.startsWith('/api/system/') ||
+    pathname === '/api/devices' || pathname.startsWith('/api/devices/') ||
+    pathname === '/api/mobile-widget/ack'
+  ) {
+    return routeSystemAndDevices(req, res, pathname);
+  }
 
   // Health & SSE
   if (method === 'GET' && pathname === '/api/health') {
@@ -405,15 +443,64 @@ async function routeApi(req: IncomingMessage, res: ServerResponse, pathname: str
     sendJson(res, 200, await testHardAlarm(body.alarmId));
     return true;
   }
+  if (method === 'DELETE' && /^\/api\/calendar-alarms\/events\/[^/]+$/.test(pathname)) {
+    let eventId = '';
+    try {
+      eventId = decodeURIComponent(pathname.split('/')[4] ?? '').trim();
+    } catch {
+      throw new HttpBadRequestError(400, 'ID agenda kalender tidak valid.');
+    }
+    if (!eventId) throw new HttpBadRequestError(400, 'ID agenda kalender harus diisi.');
+    const removed = deleteCalendarEvent(eventId);
+    if (!removed) sendError(res, 404, 'Agenda kalender tidak ditemukan.');
+    else sendJson(res, 200, { deletedEvents: removed.deletedEvents, deletedAlarms: removed.deletedAlarms });
+    return true;
+  }
+  if (method === 'DELETE' && /^\/api\/calendar-alarms\/alarms\/[^/]+$/.test(pathname)) {
+    let alarmId = '';
+    try {
+      alarmId = decodeURIComponent(pathname.split('/')[4] ?? '').trim();
+    } catch {
+      throw new HttpBadRequestError(400, 'ID alarm/pengingat tidak valid.');
+    }
+    if (!alarmId) throw new HttpBadRequestError(400, 'ID alarm/pengingat harus diisi.');
+    const removed = deleteAlarmOrReminder(alarmId);
+    if (!removed) sendError(res, 404, 'Alarm atau pengingat tidak ditemukan.');
+    else sendJson(res, 200, { deletedEvents: removed.deletedEvents, deletedAlarms: removed.deletedAlarms });
+    return true;
+  }
 
   // Mobile Home Screen Widgets & Offline Delta Reconcile
   if (method === 'GET' && pathname === '/api/mobile-widget/snapshot') {
+    const devTokenHeader = req.headers['x-llamrei-device-token'];
+    const devIdHeader = req.headers['x-llamrei-device-id'];
+    const devToken = typeof devTokenHeader === 'string' ? devTokenHeader : undefined;
+    const devId = typeof devIdHeader === 'string' ? devIdHeader : undefined;
+    const usedBearerAuth =
+      auth.hasBearer || (typeof req.headers.authorization === 'string' && /^Bearer\s+/i.test(req.headers.authorization));
+    const requireDeviceHeaders = usedBearerAuth || devToken !== undefined || devId !== undefined;
+    assertSnapshotDeviceAuthorized(devToken, devId, requireDeviceHeaders);
     sendJson(res, 200, getMobileWidgetSnapshot());
     return true;
   }
   if (method === 'POST' && pathname === '/api/mobile-widget/reconcile') {
     const body = await readJsonBody<{ mutations: MobileMutationItem[] }>(req);
-    sendJson(res, 200, reconcileMobileMutations(body.mutations ?? []));
+    const devTokenHeader = req.headers['x-llamrei-device-token'];
+    const devIdHeader = req.headers['x-llamrei-device-id'];
+    const devToken = typeof devTokenHeader === 'string' ? devTokenHeader : undefined;
+    const devId = typeof devIdHeader === 'string' ? devIdHeader : undefined;
+    const usedBearerAuth =
+      auth.hasBearer || (typeof req.headers.authorization === 'string' && /^Bearer\s+/i.test(req.headers.authorization));
+    const hasDeviceHeader = devToken !== undefined || devId !== undefined;
+    sendJson(
+      res,
+      200,
+      reconcileMobileMutations(body.mutations ?? [], devToken, devId, {
+        requireDeviceHeaders: usedBearerAuth || hasDeviceHeader,
+        allowSimulator: !usedBearerAuth && !hasDeviceHeader,
+        rejectUnregisteredDevice: true,
+      }),
+    );
     return true;
   }
 
@@ -543,6 +630,26 @@ async function routeApi(req: IncomingMessage, res: ServerResponse, pathname: str
       applyAutoSchedulePlan(plan.proposals);
     }
     sendJson(res, 200, plan);
+    return true;
+  }
+  if (method === 'GET' && pathname === '/api/lifeos/extras') {
+    sendJson(res, 200, getLifeOsExtrasSnapshot());
+    return true;
+  }
+  if (method === 'POST' && pathname === '/api/lifeos/reviews') {
+    const body = await readJsonBody<{ period: 'daily' | 'weekly' | 'quarterly'; dateWib?: string; highlights: string; blockers?: string; nextFocus?: string }>(req);
+    sendJson(res, 201, createLifeOsReview(body));
+    return true;
+  }
+  if (method === 'POST' && pathname === '/api/lifeos/metrics') {
+    const body = await readJsonBody<{ name: string; unit?: string; targetValue?: number | null }>(req);
+    sendJson(res, 201, createLifeOsCustomMetric(body));
+    return true;
+  }
+  const metricLogMatch = pathname.match(/^\/api\/lifeos\/metrics\/(met_[a-z0-9-]+)\/logs$/i);
+  if (method === 'POST' && metricLogMatch) {
+    const body = await readJsonBody<{ value: number; dateWib?: string; note?: string }>(req);
+    sendJson(res, 201, logLifeOsCustomMetric(metricLogMatch[1], body));
     return true;
   }
 
@@ -876,9 +983,26 @@ async function routeApi(req: IncomingMessage, res: ServerResponse, pathname: str
     return true;
   }
 
-  // Fase 3: Trading Journal, Linked Docs, Gantt/Workload & CSV/Markdown IO
+  // Fase 3 & Phase 09: Trading Journal Pro, Linked Docs, Gantt/Workload & CSV/Markdown IO
   if (method === 'GET' && pathname === '/api/journal') {
-    sendJson(res, 200, getTradingJournalState());
+    const capRaw = new URL(req.url ?? '/', 'http://127.0.0.1').searchParams.get('startingCapital');
+    const cap = capRaw ? Number(capRaw) : undefined;
+    sendJson(res, 200, getTradingJournalState(Number.isFinite(cap) ? cap : undefined));
+    return true;
+  }
+  if (method === 'GET' && pathname === '/api/journal/export/csv') {
+    res.writeHead(200, {
+      'Content-Type': 'text/csv; charset=utf-8',
+      'Content-Disposition': 'attachment; filename="llamrei-trading-journal.csv"',
+    });
+    res.end(exportTradingJournalCsv());
+    return true;
+  }
+  if (method === 'POST' && pathname === '/api/journal/import-csv') {
+    const body = await readJsonBody<{ csvText?: string }>(req);
+    const out = importTradingJournalCsv(body.csvText ?? '');
+    if (!out.ok) sendError(res, 400, out.error ?? 'CSV jurnal trading tidak valid');
+    else sendJson(res, 201, out);
     return true;
   }
   if (method === 'POST' && pathname === '/api/journal') {
@@ -896,6 +1020,10 @@ async function routeApi(req: IncomingMessage, res: ServerResponse, pathname: str
       emotion?: TradeEmotion;
       setupReason?: string;
       evaluationNote?: string;
+      riskUsd?: number | null;
+      setupName?: string;
+      screenshotNote?: string;
+      checklistPassed?: boolean;
     }>(req);
     const out = createTradingJournalEntry(body);
     if (!out.ok) sendError(res, 400, out.error ?? 'Invalid journal entry');
@@ -1118,7 +1246,7 @@ export function createLlamreiServer(): http.Server {
           }
         }
 
-        const handled = await routeApi(req, res, pathname);
+        const handled = await routeApi(req, res, pathname, { directLocal, hasBearer });
         if (!handled) {
           sendError(res, 404, `Unknown API route: ${pathname}`);
         }
@@ -1143,6 +1271,7 @@ if (isEntrypoint) {
   initDatabase();
   startBackgroundDaemons();
   startAutomationWorker();
+  startAntigravityIdeWatcher();
   purgeExpiredMemory();
   setInterval(purgeExpiredMemory, 60 * 60_000).unref();
   autoConnectBaileysIfCredsExist();

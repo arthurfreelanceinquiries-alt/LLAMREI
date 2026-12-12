@@ -462,3 +462,373 @@ export async function processDueAlarmsTick(now = new Date()): Promise<AlarmRemin
   }
   return triggered;
 }
+
+export interface DeletedCalendarAlarmSnapshot {
+  events: CalendarEventRow[];
+  alarms: AlarmReminderRow[];
+  updatedTasks: Array<{
+    id: string;
+    hard_alarm_enabled: number;
+    hard_alarm_at: string | null;
+    auto_scheduled_block_start: string | null;
+    auto_scheduled_block_end: string | null;
+  }>;
+  updatedEvents: Array<{
+    id: string;
+    has_hard_alarm: number;
+  }>;
+  updatedWaMentions: Array<{
+    id: string;
+    linked_calendar_event_id: string;
+  }>;
+}
+
+export interface DeleteCalendarAlarmResult {
+  deletedEvents: CalendarEventRow[];
+  deletedAlarms: AlarmReminderRow[];
+  snapshot: DeletedCalendarAlarmSnapshot;
+}
+
+function normalizeIdList(ids?: string[]): string[] {
+  if (!Array.isArray(ids)) return [];
+  const seen = new Set<string>();
+  for (const raw of ids) {
+    if (typeof raw !== 'string') continue;
+    const trimmed = raw.trim();
+    if (trimmed) seen.add(trimmed);
+  }
+  return Array.from(seen);
+}
+
+/**
+ * Resolves calendar events and alarms matching explicit IDs, cascade links, or title query.
+ */
+export function findMatchingCalendarAndAlarms(params: {
+  eventIds?: string[];
+  alarmIds?: string[];
+  titleQuery?: string;
+  includeRelatedAlarms?: boolean;
+}): { events: CalendarEventRow[]; alarms: AlarmReminderRow[] } {
+  const requestedEventIds = new Set(normalizeIdList(params.eventIds));
+  const requestedAlarmIds = new Set(normalizeIdList(params.alarmIds));
+  const query = typeof params.titleQuery === 'string' ? params.titleQuery.trim().toLowerCase() : '';
+  const includeRelated = params.includeRelatedAlarms !== false;
+
+  if (requestedEventIds.size === 0 && requestedAlarmIds.size === 0 && !query) {
+    return { events: [], alarms: [] };
+  }
+
+  const allEvents = listCalendarEvents();
+  const allAlarms = listAlarmsAndReminders();
+
+  const targetEvents = allEvents.filter((ev) => {
+    if (requestedEventIds.has(ev.id)) return true;
+    if (!query) return false;
+    return ev.title.toLowerCase().includes(query) || (ev.notes ?? '').toLowerCase().includes(query);
+  });
+  const targetEventIdSet = new Set(targetEvents.map((ev) => ev.id));
+  const targetLinkedTaskIds = new Set(
+    targetEvents.map((ev) => ev.linked_task_id).filter((id): id is string => Boolean(id)),
+  );
+
+  const targetAlarms = allAlarms.filter((alarm) => {
+    if (requestedAlarmIds.has(alarm.id)) return true;
+    // Rows referencing a deleted calendar event will cascade-delete; snapshot them regardless.
+    if (alarm.calendar_event_id && targetEventIdSet.has(alarm.calendar_event_id)) return true;
+    if (includeRelated && alarm.task_id && targetLinkedTaskIds.has(alarm.task_id)) return true;
+    if (!query) return false;
+    return alarm.title.toLowerCase().includes(query) || (alarm.subtitle ?? '').toLowerCase().includes(query);
+  });
+
+  return { events: targetEvents, alarms: targetAlarms };
+}
+
+/**
+ * Deletes calendar events and/or alarms/reminders atomically inside a SAVEPOINT,
+ * capturing full row and linked-record snapshots so Undo can restore without data loss.
+ */
+export function deleteCalendarAndAlarms(params: {
+  eventIds?: string[];
+  alarmIds?: string[];
+  titleQuery?: string;
+  includeRelatedAlarms?: boolean;
+}): DeleteCalendarAlarmResult | null {
+  const db = getDb();
+  const { events: targetEvents, alarms: targetAlarms } = findMatchingCalendarAndAlarms(params);
+
+  if (targetEvents.length === 0 && targetAlarms.length === 0) {
+    return null;
+  }
+
+  const targetEventIdSet = new Set(targetEvents.map((ev) => ev.id));
+
+  const targetAlarmIdSet = new Set(targetAlarms.map((alarm) => alarm.id));
+  const affectedTaskIds = new Set<string>();
+  const affectedRemainingEventIds = new Set<string>();
+
+  for (const ev of targetEvents) {
+    if (ev.linked_task_id) affectedTaskIds.add(ev.linked_task_id);
+  }
+  for (const alarm of targetAlarms) {
+    if (alarm.kind === 'hard_alarm') {
+      if (alarm.task_id) affectedTaskIds.add(alarm.task_id);
+      if (alarm.calendar_event_id && !targetEventIdSet.has(alarm.calendar_event_id)) {
+        affectedRemainingEventIds.add(alarm.calendar_event_id);
+      }
+    }
+  }
+
+  const updatedTasks: DeletedCalendarAlarmSnapshot['updatedTasks'] = [];
+  const updatedEvents: DeletedCalendarAlarmSnapshot['updatedEvents'] = [];
+  const updatedWaMentions: DeletedCalendarAlarmSnapshot['updatedWaMentions'] = [];
+
+  db.exec('SAVEPOINT delete_calendar_alarms');
+  try {
+    for (const taskId of affectedTaskIds) {
+      const taskRow = db
+        .prepare(
+          'SELECT id, hard_alarm_enabled, hard_alarm_at, auto_scheduled_block_start, auto_scheduled_block_end FROM tasks WHERE id = ?',
+        )
+        .get(taskId) as DeletedCalendarAlarmSnapshot['updatedTasks'][number] | undefined;
+      if (taskRow) updatedTasks.push(taskRow);
+    }
+
+    for (const eventId of affectedRemainingEventIds) {
+      const evRow = db.prepare('SELECT id, has_hard_alarm FROM calendar_events WHERE id = ?').get(eventId) as
+        | { id: string; has_hard_alarm: number }
+        | undefined;
+      if (evRow) updatedEvents.push(evRow);
+    }
+
+    const hasWaTable = db
+      .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'wa_tag_mentions'")
+      .get();
+    if (hasWaTable && targetEventIdSet.size > 0) {
+      const selectMention = db.prepare(
+        'SELECT id, linked_calendar_event_id FROM wa_tag_mentions WHERE linked_calendar_event_id = ?',
+      );
+      for (const eventId of targetEventIdSet) {
+        const rows = selectMention.all(eventId) as Array<{ id: string; linked_calendar_event_id: string }>;
+        updatedWaMentions.push(...rows);
+      }
+    }
+
+    const delAlarmStmt = db.prepare('DELETE FROM task_alarms_reminders WHERE id = ?');
+    for (const alarmId of targetAlarmIdSet) {
+      delAlarmStmt.run(alarmId);
+    }
+
+    const delEventStmt = db.prepare('DELETE FROM calendar_events WHERE id = ?');
+    for (const eventId of targetEventIdSet) {
+      delEventStmt.run(eventId);
+    }
+
+    for (const taskRow of updatedTasks) {
+      const hasRemainingHardAlarm = Boolean(
+        db
+          .prepare("SELECT 1 FROM task_alarms_reminders WHERE task_id = ? AND kind = 'hard_alarm' AND enabled = 1 LIMIT 1")
+          .get(taskRow.id),
+      );
+      const removedCalEventForTask = targetEvents.find(
+        (ev) => ev.linked_task_id === taskRow.id && ev.start_at === taskRow.auto_scheduled_block_start,
+      );
+      if (!hasRemainingHardAlarm && taskRow.hard_alarm_enabled === 1) {
+        db.prepare("UPDATE tasks SET hard_alarm_enabled = 0, hard_alarm_at = NULL, updated_at = datetime('now') WHERE id = ?").run(
+          taskRow.id,
+        );
+      }
+      if (removedCalEventForTask) {
+        db.prepare(
+          "UPDATE tasks SET auto_scheduled_block_start = NULL, auto_scheduled_block_end = NULL, updated_at = datetime('now') WHERE id = ?",
+        ).run(taskRow.id);
+      }
+    }
+
+    for (const evRow of updatedEvents) {
+      const hasRemainingHardAlarm = Boolean(
+        db
+          .prepare("SELECT 1 FROM task_alarms_reminders WHERE calendar_event_id = ? AND kind = 'hard_alarm' AND enabled = 1 LIMIT 1")
+          .get(evRow.id),
+      );
+      if (!hasRemainingHardAlarm && evRow.has_hard_alarm === 1) {
+        db.prepare('UPDATE calendar_events SET has_hard_alarm = 0 WHERE id = ?').run(evRow.id);
+      }
+    }
+
+    db.exec('RELEASE delete_calendar_alarms');
+  } catch (error) {
+    db.exec('ROLLBACK TO delete_calendar_alarms; RELEASE delete_calendar_alarms');
+    throw error;
+  }
+
+  const deletedEventIds = targetEvents.map((ev) => ev.id);
+  const deletedAlarmIds = targetAlarms.map((alarm) => alarm.id);
+  if (deletedEventIds.length > 0) {
+    sseBus.emit('calendar:update', { deletedEventIds });
+  }
+  if (deletedAlarmIds.length > 0 || deletedEventIds.length > 0) {
+    sseBus.emit('alarm:update', { deletedEventIds, deletedAlarmIds });
+  }
+  if (updatedTasks.length > 0) {
+    sseBus.emit('workspace:update', { deletedCalendarEventIds: deletedEventIds });
+  }
+
+  return {
+    deletedEvents: targetEvents,
+    deletedAlarms: targetAlarms,
+    snapshot: {
+      events: targetEvents,
+      alarms: targetAlarms,
+      updatedTasks,
+      updatedEvents,
+      updatedWaMentions,
+    },
+  };
+}
+
+export function deleteCalendarEvent(eventId: string): DeleteCalendarAlarmResult | null {
+  return deleteCalendarAndAlarms({ eventIds: [eventId], includeRelatedAlarms: true });
+}
+
+export function deleteAlarmOrReminder(alarmId: string): DeleteCalendarAlarmResult | null {
+  return deleteCalendarAndAlarms({ alarmIds: [alarmId], includeRelatedAlarms: false });
+}
+
+export function restoreDeletedCalendarAndAlarms(snapshot: DeletedCalendarAlarmSnapshot): boolean {
+  const db = getDb();
+  const events = Array.isArray(snapshot.events) ? snapshot.events : [];
+  const alarms = Array.isArray(snapshot.alarms) ? snapshot.alarms : [];
+  const updatedTasks = Array.isArray(snapshot.updatedTasks) ? snapshot.updatedTasks : [];
+  const updatedEvents = Array.isArray(snapshot.updatedEvents) ? snapshot.updatedEvents : [];
+  const updatedWaMentions = Array.isArray(snapshot.updatedWaMentions) ? snapshot.updatedWaMentions : [];
+
+  if (events.length === 0 && alarms.length === 0) return false;
+
+  db.exec('SAVEPOINT restore_calendar_alarms');
+  try {
+    const checkEvent = db.prepare('SELECT 1 FROM calendar_events WHERE id = ?');
+    const checkAlarm = db.prepare('SELECT 1 FROM task_alarms_reminders WHERE id = ?');
+    const checkTask = db.prepare('SELECT 1 FROM tasks WHERE id = ?');
+
+    for (const ev of events) {
+      if (checkEvent.get(ev.id)) {
+        db.exec('ROLLBACK TO restore_calendar_alarms; RELEASE restore_calendar_alarms');
+        return false;
+      }
+      if (ev.linked_task_id && !checkTask.get(ev.linked_task_id)) {
+        db.exec('ROLLBACK TO restore_calendar_alarms; RELEASE restore_calendar_alarms');
+        return false;
+      }
+    }
+
+    const restoredEventIds = new Set(events.map((ev) => ev.id));
+    for (const alarm of alarms) {
+      if (checkAlarm.get(alarm.id)) {
+        db.exec('ROLLBACK TO restore_calendar_alarms; RELEASE restore_calendar_alarms');
+        return false;
+      }
+      if (alarm.task_id && !checkTask.get(alarm.task_id)) {
+        db.exec('ROLLBACK TO restore_calendar_alarms; RELEASE restore_calendar_alarms');
+        return false;
+      }
+      if (
+        alarm.calendar_event_id &&
+        !restoredEventIds.has(alarm.calendar_event_id) &&
+        !checkEvent.get(alarm.calendar_event_id)
+      ) {
+        db.exec('ROLLBACK TO restore_calendar_alarms; RELEASE restore_calendar_alarms');
+        return false;
+      }
+    }
+
+    const insertEvent = db.prepare(
+      `INSERT INTO calendar_events (id, source, linked_task_id, external_id, title, start_at, end_at, all_day, color, has_hard_alarm, location, notes, synced_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    for (const ev of events) {
+      insertEvent.run(
+        ev.id,
+        ev.source,
+        ev.linked_task_id,
+        ev.external_id,
+        ev.title,
+        ev.start_at,
+        ev.end_at,
+        ev.all_day,
+        ev.color,
+        ev.has_hard_alarm,
+        ev.location,
+        ev.notes,
+        ev.synced_at,
+      );
+    }
+
+    const insertAlarm = db.prepare(
+      `INSERT INTO task_alarms_reminders (
+         id, task_id, calendar_event_id, title, subtitle, kind, trigger_at, offset_minutes,
+         sound_preset, ring_phone_nectarlink, enabled, status, snooze_count, snoozed_until,
+         last_triggered_at, dismissed_from, created_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    for (const alarm of alarms) {
+      insertAlarm.run(
+        alarm.id,
+        alarm.task_id,
+        alarm.calendar_event_id,
+        alarm.title,
+        alarm.subtitle,
+        alarm.kind,
+        alarm.trigger_at,
+        alarm.offset_minutes,
+        alarm.sound_preset,
+        alarm.ring_phone_nectarlink,
+        alarm.enabled,
+        alarm.status,
+        alarm.snooze_count,
+        alarm.snoozed_until,
+        alarm.last_triggered_at,
+        alarm.dismissed_from,
+        alarm.created_at,
+      );
+    }
+
+    const restoreTaskStmt = db.prepare(
+      `UPDATE tasks
+       SET hard_alarm_enabled = ?, hard_alarm_at = ?, auto_scheduled_block_start = ?, auto_scheduled_block_end = ?, updated_at = datetime('now')
+       WHERE id = ?`,
+    );
+    for (const taskRow of updatedTasks) {
+      restoreTaskStmt.run(
+        taskRow.hard_alarm_enabled,
+        taskRow.hard_alarm_at,
+        taskRow.auto_scheduled_block_start,
+        taskRow.auto_scheduled_block_end,
+        taskRow.id,
+      );
+    }
+
+    const restoreEvFlagStmt = db.prepare('UPDATE calendar_events SET has_hard_alarm = ? WHERE id = ?');
+    for (const evRow of updatedEvents) {
+      restoreEvFlagStmt.run(evRow.has_hard_alarm, evRow.id);
+    }
+
+    if (updatedWaMentions.length > 0) {
+      const restoreWaStmt = db.prepare('UPDATE wa_tag_mentions SET linked_calendar_event_id = ? WHERE id = ?');
+      for (const m of updatedWaMentions) {
+        restoreWaStmt.run(m.linked_calendar_event_id, m.id);
+      }
+    }
+
+    db.exec('RELEASE restore_calendar_alarms');
+  } catch (error) {
+    db.exec('ROLLBACK TO restore_calendar_alarms; RELEASE restore_calendar_alarms');
+    throw error;
+  }
+
+  sseBus.emit('calendar:update', { restoredEventIds: events.map((ev) => ev.id) });
+  sseBus.emit('alarm:update', { restoredAlarmIds: alarms.map((alarm) => alarm.id) });
+  if (updatedTasks.length > 0) {
+    sseBus.emit('workspace:update', { restoredTasks: updatedTasks.map((t) => t.id) });
+  }
+  return true;
+}

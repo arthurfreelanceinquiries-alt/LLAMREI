@@ -1,4 +1,4 @@
-import { AlarmClock, CalendarDays, ChevronLeft, ChevronRight, Plus, X } from 'lucide-react';
+import { AlarmClock, CalendarDays, ChevronLeft, ChevronRight, Plus, Trash2, X } from 'lucide-react';
 import { useMemo, useState, type DragEvent, type FormEvent } from 'react';
 import { shiftCalendarEnd } from '../../../shared/calendar-range';
 import { addCalendarDays, formatDay, formatWibStamp, formatWibTime, wibDateKey, wibDateTimeInput, wibDateTimeToIso } from '../../lib/calendar-time';
@@ -20,6 +20,7 @@ interface Props {
   initialEventId?: string;
   onMoveCalendarEvent: (eventId: string, newStartAt: string) => Promise<void>;
   onCreateCalendarEvent: (input: CalendarEventInput) => Promise<void>;
+  onDeleteCalendarEvent: (eventId: string) => Promise<void>;
   onOpenTask: (taskId: string) => void;
 }
 
@@ -80,7 +81,7 @@ function eventTime(event: CalendarEventItem, day: string): string {
 }
 
 export function InteractiveVisualCalendar({
-  calendarEvents, now, initialEventId, onMoveCalendarEvent, onCreateCalendarEvent, onOpenTask,
+  calendarEvents, now, initialEventId, onMoveCalendarEvent, onCreateCalendarEvent, onDeleteCalendarEvent, onOpenTask,
 }: Props) {
   const today = wibDateKey(now);
   const initialEvent = calendarEvents.find(({ id }) => id === initialEventId);
@@ -236,6 +237,10 @@ export function InteractiveVisualCalendar({
             await onMoveCalendarEvent(selected.id, startAt);
             setDate(wibDateKey(startAt));
           }}
+          onDelete={async () => {
+            await onDeleteCalendarEvent(selected.id);
+            setDetail(null);
+          }}
           onOpenTask={onOpenTask}
           onClose={() => setDetail(null)}
         />
@@ -330,11 +335,12 @@ function NewEventDialog({ date, events, onSave, onClose }: {
   );
 }
 
-function EventDetail({ event, events, targetDate, onMove, onOpenTask, onClose }: {
+function EventDetail({ event, events, targetDate, onMove, onDelete, onOpenTask, onClose }: {
   event: CalendarEventItem;
   events: CalendarEventItem[];
   targetDate?: string;
   onMove: (startAt: string) => Promise<void>;
+  onDelete: () => Promise<void>;
   onOpenTask: Props['onOpenTask'];
   onClose: () => void;
 }) {
@@ -343,10 +349,13 @@ function EventDetail({ event, events, targetDate, onMove, onOpenTask, onClose }:
   const initialInput = allDay ? original.slice(0, 10) : original;
   const [draft, setDraft] = useState(() => !targetDate ? initialInput : allDay ? targetDate : `${targetDate}${original.slice(10)}`);
   const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const [error, setError] = useState('');
   const startAt = wibDateTimeToIso(allDay ? `${draft}${original.slice(10)}` : draft);
   const endAt = startAt ? shiftCalendarEnd(event.start_at, event.end_at, startAt) : null;
   const changed = draft !== initialInput;
+  const busy = saving || deleting;
 
   function shift(minutes: number) {
     const time = Date.parse(startAt ?? event.start_at) + minutes * 60_000;
@@ -355,7 +364,7 @@ function EventDetail({ event, events, targetDate, onMove, onOpenTask, onClose }:
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (!startAt || !changed || saving) return;
+    if (!startAt || !changed || busy) return;
     setError('');
     setSaving(true);
     try {
@@ -368,9 +377,21 @@ function EventDetail({ event, events, targetDate, onMove, onOpenTask, onClose }:
     }
   }
 
+  async function remove() {
+    if (busy) return;
+    setError('');
+    setDeleting(true);
+    try {
+      await onDelete();
+    } catch {
+      setError('Agenda belum dapat dihapus. Coba lagi setelah memeriksa koneksi.');
+      setDeleting(false);
+    }
+  }
+
   return (
-    <DialogPanel label="Detail agenda" className="workspace-form-dialog" onClose={() => { if (!saving) onClose(); }}>
-      <DialogHeading title="Detail agenda" onClose={() => { if (!saving) onClose(); }} />
+    <DialogPanel label="Detail agenda" className="workspace-form-dialog" onClose={() => { if (!busy) onClose(); }}>
+      <DialogHeading title="Detail agenda" onClose={() => { if (!busy) onClose(); }} />
       <div className="space-y-4 p-4">
         <div className="space-y-1 [overflow-wrap:anywhere]">
           <p className="flex items-center gap-2 text-xs font-medium text-[var(--text-secondary)]"><CalendarDays size={14} aria-hidden="true" /> {sourceNames[event.source]}</p>
@@ -401,8 +422,20 @@ function EventDetail({ event, events, targetDate, onMove, onOpenTask, onClose }:
             </>
           )}
           {error && <p className="ds-note" role="alert">{error}</p>}
-          <div className="flex justify-end">
-            <Control type="submit" className="ds-control--primary" disabled={!changed || !startAt || saving}>{saving ? 'Menyimpan…' : 'Simpan jadwal'}</Control>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            {confirmDelete ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <Control className="ds-control--outline text-[var(--danger)]" disabled={busy} onClick={() => void remove()}>
+                  {deleting ? 'Menghapus…' : 'Ya, hapus agenda'}
+                </Control>
+                <Control className={outline} disabled={busy} onClick={() => setConfirmDelete(false)}>Batal</Control>
+              </div>
+            ) : (
+              <Control className="ds-control--outline text-[var(--danger)]" disabled={busy} onClick={() => setConfirmDelete(true)}>
+                <Trash2 size={14} aria-hidden="true" /> Hapus agenda
+              </Control>
+            )}
+            <Control type="submit" className="ds-control--primary" disabled={!changed || !startAt || busy}>{saving ? 'Menyimpan…' : 'Simpan jadwal'}</Control>
           </div>
         </form>
       </div>
