@@ -15,6 +15,7 @@ import {
   parseAuditVerdict,
 } from '../services/agent-dispatch.service.ts';
 import { resetAgentRosterForTests } from '../services/agent-roster.service.ts';
+import { handleLlamreiPrompt, listAuditLogs } from '../services/llamrei-agent.service.ts';
 import { configureOfficeCodeBridgeForTests, flushMirrorQueue } from '../services/officecode-bridge.service.ts';
 
 function setupTempEnv(t: test.TestContext) {
@@ -76,7 +77,7 @@ test('dispatchAgents halts safely below 400 MB without spawning CLI and allows p
   const halted = await dispatchAgents(
     {
       goal: 'Analisa struktur server',
-      agents: ['researcher', 'skripsi-specialist', 'llamrei'],
+      agents: ['researcher', 'independent-auditor', 'llamrei'],
       domain: 'platform',
       parallel: true,
     },
@@ -140,7 +141,7 @@ test('dispatchAgents halts safely below 400 MB without spawning CLI and allows p
   const par600 = await dispatchAgents(
     {
       goal: 'Parallel check at 600 MB',
-      agents: ['researcher', 'skripsi-specialist', 'llamrei'],
+      agents: ['researcher', 'independent-auditor', 'llamrei'],
       domain: 'platform',
       parallel: true,
     },
@@ -607,4 +608,141 @@ test('trading domain fails closed by default (HOLD) and executes only with expli
   );
   assert.equal(cliCalls, 1);
   assert.equal(allowed.runs[0].status, 'ok');
+});
+
+test('A1 authority: enforces DOMAIN_REGISTRY[domain].allowedAgents on dispatch and HTTP /api/agent/dispatch', async (t) => {
+  const { wsPlatform } = setupTempEnv(t);
+  let cliCalls = 0;
+
+  // Deny: skripsi-specialist is not allowed in platform, personal, lk-feb, kuliah, or trading
+  for (const domain of ['platform', 'personal', 'lk-feb', 'kuliah', 'trading'] as const) {
+    await assert.rejects(
+      () =>
+        dispatchAgents(
+          {
+            goal: 'Disallowed agent check',
+            agents: ['researcher', 'skripsi-specialist'],
+            domain,
+            ...(domain === 'trading' ? { confirmTradingHold: true } : {}),
+          },
+          {
+            domainDirOverrides: { [domain]: [wsPlatform] },
+            getMemoryStats: () => ({ availableMb: 900 }),
+            cliRunner: async () => {
+              cliCalls += 1;
+              return { text: 'should not run', toolCalls: [], promptTokens: 1, completionTokens: 1 };
+            },
+          },
+        ),
+      (err: unknown) =>
+        err instanceof Error &&
+        'status' in err &&
+        (err as { status: number }).status === 403 &&
+        /tidak diizinkan untuk domain/i.test(err.message),
+    );
+  }
+  assert.equal(cliCalls, 0);
+
+  // Allow: skripsi-specialist IS allowed in skripsi domain
+  const allowedRes = await dispatchAgents(
+    {
+      goal: 'Bab 3 skripsi methodology check',
+      agents: ['skripsi-specialist'],
+      domain: 'skripsi',
+    },
+    {
+      domainDirOverrides: { skripsi: [wsPlatform] },
+      getMemoryStats: () => ({ availableMb: 900 }),
+      cliRunner: async (params) => {
+        cliCalls += 1;
+        return { text: `ok:${params.agent}`, toolCalls: [], promptTokens: 2, completionTokens: 2 };
+      },
+    },
+  );
+  assert.equal(cliCalls, 1);
+  assert.equal(allowedRes.runs[0].status, 'ok');
+  assert.equal(allowedRes.runs[0].agent, 'skripsi-specialist');
+
+  // HTTP endpoint /api/agent/dispatch returns 403 for disallowed agent in domain
+  const server = createLlamreiServer();
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  t.after(() => {
+    server.close();
+  });
+  const addr = server.address();
+  assert.ok(addr && typeof addr === 'object');
+  const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+  const deniedHttp = await fetch(`${baseUrl}/api/agent/dispatch`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      goal: 'HTTP disallow test',
+      agents: ['skripsi-specialist'],
+      domain: 'platform',
+    }),
+  });
+  assert.equal(deniedHttp.status, 403);
+  const deniedBody = (await deniedHttp.json()) as { error?: string };
+  assert.match(deniedBody.error ?? '', /tidak diizinkan untuk domain/i);
+});
+
+test('A4: unifies missionId across agent dispatch runs and agent_audit_logs', async (t) => {
+  const { wsPlatform } = setupTempEnv(t);
+  const explicitMissionId = 'mis_unified_a4_001';
+
+  const dispatchRes = await dispatchAgents(
+    {
+      goal: 'Analisa dan catat korelasi misi',
+      agents: ['researcher', 'llamrei'],
+      domain: 'platform',
+      missionId: explicitMissionId,
+    },
+    {
+      domainDirOverrides: { platform: [wsPlatform] },
+      getMemoryStats: () => ({ availableMb: 900 }),
+      cliRunner: async (params) => ({
+        text: `ok:${params.agent}`,
+        toolCalls: [],
+        promptTokens: 2,
+        completionTokens: 2,
+      }),
+    },
+  );
+  assert.equal(dispatchRes.missionId, explicitMissionId);
+  assert.equal(dispatchRes.runs.length, 2);
+  assert.equal(dispatchRes.runs.every((r) => r.missionId === explicitMissionId), true);
+  assert.match(dispatchRes.assistantMessage.content, new RegExp(`mission=${explicitMissionId}`));
+
+  // Deterministic missionId is also generated when omitted
+  const autoMissionRes = await dispatchAgents(
+    {
+      goal: 'Auto mission id check',
+      agents: ['researcher'],
+      domain: 'platform',
+    },
+    {
+      domainDirOverrides: { platform: [wsPlatform] },
+      getMemoryStats: () => ({ availableMb: 900 }),
+      cliRunner: async () => ({ text: 'ok', toolCalls: [], promptTokens: 1, completionTokens: 1 }),
+    },
+  );
+  assert.match(autoMissionRes.missionId ?? '', /^mis_/);
+  assert.equal(autoMissionRes.runs[0].missionId, autoMissionRes.missionId);
+
+  // handleLlamreiPrompt propagates missionId to ApprovalCardData and agent_audit_logs.mission_id
+  const promptRes = await handleLlamreiPrompt({
+    prompt: 'buka youtube',
+    sessionId: 'sess_main',
+    missionId: explicitMissionId,
+    aiOptions: { providerOverride: 'local' },
+  });
+  assert.equal(promptRes.missionId, explicitMissionId);
+  const card = JSON.parse(promptRes.assistantMessage.approval_card_json ?? '{}') as { missionId?: string; auditId?: string };
+  assert.equal(card.missionId, explicitMissionId);
+
+  const missionAudits = listAuditLogs(explicitMissionId);
+  assert.equal(missionAudits.length >= 1, true);
+  assert.equal(missionAudits[0].id, card.auditId);
+  assert.equal(missionAudits[0].mission_id, explicitMissionId);
 });

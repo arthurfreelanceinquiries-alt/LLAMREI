@@ -3,11 +3,11 @@
 Status: done
 Issue: none
 Branch: feat/antigravity-studio
-Title: LLAMREI Ascension Phases 08–11, OfficeCode Sync, Local Auto-Exec & Calendar/Alarm Delete PR -> main
+Title: LLAMREI Native IDE — Phase 00–06 & 08 Workbench Delivery
 
 ## Objective
 
-All local Ascension Phases 08–11, OfficeCode motion speed & Antigravity Desktop IDE watcher (`antigravity-ide-watcher.service.ts`), opted-in `ai_auto_execute_local_actions` + `yt` shortcut, searchable `list_calendar_and_alarms`, atomic `delete_calendar_and_alarms` + Undo, `DELETE /api/calendar-alarms/{events,alarms}/:id`, UI delete controls, and updated project/Obsidian docs are verified (`131/131` server tests, `typecheck`, `build`, `verify-backup-restore`, `verify-ui-e2e`, `e2e-browser-check`) and prepared on `feat/antigravity-studio` for Pull Request to `main`.
+Delivered Phase 00 (`ADR-001`, Blueprint/Plan/handoff reconciliation), Phase 01 (`docs/PLAN-NATIVE-IDE-PHASE-01-POC.md`, `ADR-002` Lightweight Native Workbench), Core IDE backend + `agy acp` adapter (`/api/ide/*`, `server/ai/antigravity-acp.ts`), and lazy-loaded `IdeWorkbenchView.tsx` with pure-JS CodeMirror 6, verified with `typecheck` PASS, `139/139` tests PASS, `npm run build` PASS (`368.79 kB` main chunk), and `verify-backup-restore.mjs` PASS (`16` migrations).
 
 ## Scope
 
@@ -21,5 +21,5 @@ All local Ascension Phases 08–11, OfficeCode motion speed & Antigravity Deskto
 
 ## Done When
 
-- Next `[READY]` item selected from `docs/agent/OPEN_TASKS.md` or new objective confirmed by Arthur.
-- Applicable `npm run typecheck`, `npm test`, `npm run build`, and Brave CDP checks pass after final edit.
+- Phase 00–06 & 08 Native IDE Workbench deliverables verified and ready for owner review / scoped commits on `feat/antigravity-studio`.
+- Applicable `npm run typecheck`, `npm test`, `npm run build`, and `verify-backup-restore.mjs` pass after final edit.

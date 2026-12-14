@@ -10,14 +10,14 @@ Tulis pengetahuan baru HANYA ke `~/Documents/ArthurHQ/inbox/`.
 <!-- <<< ARTHURHQ-MEMORY-POINTER <<< -->
 
 ## Mission
-Evolve LLAMREI into a premium, local-first personal JARVIS and human-governed agentic operating system. Read docs/LLAMREI_4_MASTER_UPGRADE_PLAN.md and docs/LLAMREI_DESIGN_SYSTEM.md before implementation. Existing code and data are the source of truth; the plan is a target, not a claim of implemented functionality.
+Evolve LLAMREI into a standalone, local-first **LLAMREI Native IDE** and Personal AI Operating Environment (human-governed JARVIS). Read `LLAMREI_NATIVE_IDE_IMPLEMENTATION_PLAN_GEMINI.md`, `docs/LLAMREI_4_MASTER_UPGRADE_PLAN.md`, and `docs/LLAMREI_DESIGN_SYSTEM.md` before implementation. Antigravity CLI (`agy` / ACP) is an internal AI runtime; LLAMREI Core remains the single operational authority; Arthur HQ remains the global intelligence layer; OfficeCode is optional visual observability. Existing code and data are the source of truth; plans are targets, not claims of implemented functionality.
 
 ## Cross-Harness Session Bootstrap
 
 Before editing or when Arthur says **"lanjut"** / **"continue"**, read `.agent/CURRENT_TASK.md`, `docs/agent/PROJECT_STATE.md`, `docs/agent/DECISIONS.md`, `docs/agent/OPEN_TASKS.md`, `docs/agent/SOURCES.md`, and inspect `git status --short`. Keep `/home/arthurreezan/Documents/Proyek-AI/OfficeCode` upstream-clean and preserve all pre-existing dirty working tree changes unless explicitly told otherwise.
 
 ## Development workflow
-- Work from develop/llamrei-4 on scoped feature branches; do not push or merge to main without owner authorization.
+- Work from scoped feature branches off `main` (never commit, push, force-push, or merge to `main` without explicit owner authorization).
 - Inspect README, DOKUMEN_INDUK_LLAMREI.md, PRD, roadmap, package.json, schema/migrations, and existing tests before editing.
 - Start with Phase 00/01: inventory, baseline build/tests, authority/privacy and execution correctness. Then Phase 02/03 UI. Do not attempt all phases as one patch.
 - Preserve existing React/TypeScript/Vite/Node/SQLite/Kotlin/Tauri architecture; incremental modular monolith refactoring. Keep API compatibility, persisted data, native widgets and alarms.
@@ -33,8 +33,7 @@ All external tools must pass central server-side default-deny authorization, act
 ## UI invariants
 Obsidian Intelligence design system; premium productivity first, cinematic JARVIS as optional mode. Consistent typography, spacing, semantic tokens, Lucide icons, responsive shell, keyboard and accessibility, reduced motion, clear loading/empty/error/offline states. No invented KPI or fake device connection. Keep existing functionality accessible. Test screenshots at mobile/tablet/desktop and keyboard flows.
 
-## First implementation task
-1. Inspect baseline 7797785 (or current head), run available scripts, inventory FR-01–81 and newer Phase 5 capabilities with status and evidence.
-2. Implement a bounded P0 security patch: centralized tool policy; gate direct /api/composio/tools/execute and agent; reject undiscovered/unapproved/disabled or unconnected tool/account; validate args and preserve explicit approvals.
-3. Add tests proving deny cases, approved success, failure not marked success, duplicate approval prevented. If too broad, separate execution integrity into next PR; document remaining risk.
-4. Report actual results and open draft PR to develop/llamrei-4; do not merge automatically.
+## Current Phase Checkpoint (Native IDE Phase 00 -> Phase 01)
+1. **Phase 00 (Active Checkpoint):** Re-verify baseline tests/build, lock the Native IDE ADR (LLAMREI as standalone primary shell, Antigravity CLI/ACP as internal runtime), reconcile Blueprint/Plan/agent handoff docs, and prepare the Phase 01 PoC scorecard (`docs/PLAN-NATIVE-IDE-PHASE-01-POC.md`).
+2. **Phase 01 (Gated on Owner Approval):** Run the IDE Framework, `agy acp` / ACP, and Vega 3 / 8 GB RAM hardware feasibility spike before installing any IDE framework in production.
+3. **Continuity Invariant:** Preserve existing LLAMREI Studio/browser routes, Core security/approval invariants, Trading HOLD, and all user data until native workbench parity is verified and approved by the owner.

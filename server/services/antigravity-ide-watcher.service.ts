@@ -4,6 +4,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { OfficeCodeIdeWatcherStatus } from '../../shared/ai-protocol.ts';
 import { redactAiText } from '../ai/agent-context.ts';
+import { getDb } from '../db/connection.ts';
 import {
   enqueueMirrorEvent,
   finishMirrorSession,
@@ -17,6 +18,7 @@ export const DEFAULT_ACTIVE_TRANSCRIPT_WINDOW_MS = 30_000;
 export const DEFAULT_SUBAGENT_IDLE_CONFIRM_MS = 12_000;
 export const DEFAULT_STALE_SESSION_TIMEOUT_MS = 90_000;
 export const DEFAULT_ACTIVE_TOOL_TIMEOUT_MS = 600_000;
+export const IDE_WATCHER_SETTING_KEY = 'antigravity_ide_watcher_enabled';
 
 interface ConversationSummaryRow {
   conversation_id: string;
@@ -105,8 +107,39 @@ function getNowMs(override?: () => number): number {
 
 export function isAntigravityIdeWatcherEnabled(): boolean {
   if (process.env.LLAMREI_DISABLE_IDE_WATCHER === '1') return false;
-  if (process.env.NODE_TEST_CONTEXT && !testOverrides.dbPath && !testOverrides.brainDir) return false;
-  return true;
+  try {
+    const db = getDb();
+    const row = db
+      .prepare('SELECT value_json FROM app_settings WHERE key = ?')
+      .get(IDE_WATCHER_SETTING_KEY) as { value_json: string } | undefined;
+    if (!row) return false;
+    return JSON.parse(row.value_json) === true;
+  } catch {
+    return false;
+  }
+}
+
+export function isAntigravityIdeWatcherRunning(): boolean {
+  return pollTimer !== null;
+}
+
+export function setAntigravityIdeWatcherEnabled(
+  enabled: boolean,
+  deps?: AntigravityIdeWatcherDeps,
+): OfficeCodeIdeWatcherStatus {
+  const db = getDb();
+  const normalized = Boolean(enabled);
+  db.prepare(
+    `INSERT INTO app_settings (key, value_json, updated_at) VALUES (?, ?, datetime('now'))
+     ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = datetime('now')`,
+  ).run(IDE_WATCHER_SETTING_KEY, JSON.stringify(normalized));
+
+  if (normalized && process.env.LLAMREI_DISABLE_IDE_WATCHER !== '1') {
+    startAntigravityIdeWatcher(deps);
+  } else {
+    stopAntigravityIdeWatcher();
+  }
+  return getAntigravityIdeWatcherStatus();
 }
 
 export function getAntigravityIdeWatcherStatus(): OfficeCodeIdeWatcherStatus {
@@ -126,6 +159,7 @@ registerIdeWatcherStatusReader(() => getAntigravityIdeWatcherStatus());
 
 export function configureAntigravityIdeWatcherForTests(opts: AntigravityIdeWatcherDeps & { reset?: boolean } = {}): void {
   if (opts.reset || Object.keys(opts).length === 0) {
+    stopAntigravityIdeWatcher();
     testOverrides = {};
     trackedSessions.clear();
     ignoredCliIds.clear();
@@ -524,6 +558,9 @@ function processTranscriptSteps(session: TrackedIdeSession, steps: readonly RawT
 }
 
 export function pollAntigravityIdeOnce(deps?: AntigravityIdeWatcherDeps): OfficeCodeIdeWatcherStatus {
+  if (!isAntigravityIdeWatcherEnabled()) {
+    return getAntigravityIdeWatcherStatus();
+  }
   const dbPath = getDbPath(deps?.dbPath);
   const brainDir = getBrainDir(deps?.brainDir);
   const nowMs = getNowMs(deps?.nowMs);
@@ -684,6 +721,10 @@ export function startAntigravityIdeWatcher(deps?: AntigravityIdeWatcherDeps): vo
     // Fail-open
   }
   pollTimer = setInterval(() => {
+    if (!isAntigravityIdeWatcherEnabled()) {
+      stopAntigravityIdeWatcher();
+      return;
+    }
     try {
       pollAntigravityIdeOnce(deps);
     } catch {
@@ -708,4 +749,5 @@ export function stopAntigravityIdeWatcher(): void {
     }
   }
   trackedSessions.clear();
+  lastDbFound = false;
 }

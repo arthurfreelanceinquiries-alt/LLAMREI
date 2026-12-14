@@ -13,7 +13,7 @@ import {
 } from '../../shared/ai-protocol.ts';
 import { redactAiText } from '../ai/agent-context.ts';
 import { runAntigravityCli } from '../ai/antigravity-cli.ts';
-import { isValidDomainKey, resolveDomainWorkspace } from '../ai/domain-registry.ts';
+import { assertAgentsAllowedForDomain, isValidDomainKey, resolveDomainWorkspace } from '../ai/domain-registry.ts';
 import { isOpenCodeCliAvailable, normalizeOpenCodeModelId, runOpenCodeCli } from '../ai/opencode-cli.ts';
 import type { OpenCodeCliRunner } from '../ai/provider-types.ts';
 import { getActiveDbPath, getDb } from '../db/connection.ts';
@@ -21,7 +21,7 @@ import { HttpBadRequestError } from '../lib/http.ts';
 import { sseBus } from '../lib/sse.ts';
 import { updateAgentRuntimeStatus } from './agent-roster.service.ts';
 import { fetchLiveOpenCodeFreeModels, getAiSettingsSnapshot } from './ai-provider.service.ts';
-import type { ChatMessageRow } from './llamrei-agent.service.ts';
+import { createMissionId, type ChatMessageRow } from './llamrei-agent.service.ts';
 import {
   enqueueMirrorEvent,
   finishMirrorSession,
@@ -137,6 +137,9 @@ function validateAndNormalizeRequest(raw: AgentDispatchRequest & { signal?: Abor
   if (raw.requestId !== undefined && (typeof raw.requestId !== 'string' || !REQUEST_ID_RE.test(raw.requestId))) {
     throw new HttpBadRequestError(400, 'ID permintaan tidak valid.');
   }
+  if (raw.missionId !== undefined && (typeof raw.missionId !== 'string' || !SESSION_ID_RE.test(raw.missionId))) {
+    throw new HttpBadRequestError(400, 'ID misi tidak valid.');
+  }
 
   const domainRaw = raw.domain ?? 'platform';
   if (!isValidDomainKey(domainRaw)) {
@@ -161,6 +164,7 @@ function validateAndNormalizeRequest(raw: AgentDispatchRequest & { signal?: Abor
     }
     agents = deduped;
   }
+  assertAgentsAllowedForDomain(domain, agents);
 
   if (raw.parallel !== undefined && typeof raw.parallel !== 'boolean') {
     throw new HttpBadRequestError(400, 'Opsi paralel tidak valid.');
@@ -197,6 +201,7 @@ function validateAndNormalizeRequest(raw: AgentDispatchRequest & { signal?: Abor
     engine,
     sessionId,
     requestId: raw.requestId,
+    missionId: raw.missionId,
     signal: raw.signal,
   };
 }
@@ -210,6 +215,7 @@ function formatConsolidatedReply(params: {
   circuitBreakerTripped: boolean;
   memoryAvailableMb: number;
   concurrencyUsed: number;
+  missionId: string;
   haltedWarning?: string;
 }): string {
   const {
@@ -221,11 +227,12 @@ function formatConsolidatedReply(params: {
     circuitBreakerTripped,
     memoryAvailableMb,
     concurrencyUsed,
+    missionId,
     haltedWarning,
   } = params;
 
   const lines: string[] = [
-    `[DISPATCH @llamrei · domain=${domain} · iterasi=${iterations} · konkurensi=${concurrencyUsed} · RAM=${memoryAvailableMb} MB]`,
+    `[DISPATCH @llamrei · domain=${domain} · mission=${missionId} · iterasi=${iterations} · konkurensi=${concurrencyUsed} · RAM=${memoryAvailableMb} MB]`,
     `Workspace: ${workspaceCwd}`,
     `Tujuan: ${goal}`,
   ];
@@ -334,6 +341,7 @@ export async function dispatchAgents(
         )
         .digest('hex')
     : crypto.randomUUID();
+  const missionId = input.missionId ?? createMissionId(turnId);
 
   let responseCache = dbResponseCache.get(db);
   if (!responseCache) {
@@ -367,6 +375,7 @@ export async function dispatchAgents(
         circuitBreakerTripped: false,
         memoryAvailableMb: getMemoryStats().availableMb,
         concurrencyUsed: 1,
+        missionId,
       };
       responseCache.set(turnId, reconstructed);
       return reconstructed;
@@ -401,6 +410,7 @@ export async function dispatchAgents(
         text: memDecision.memoryWarning ?? 'RAM di bawah batas aman.',
         durationMs: 0,
         toolCount: 0,
+        missionId,
       }));
       const assistantContent = formatConsolidatedReply({
         goal: input.goal,
@@ -411,6 +421,7 @@ export async function dispatchAgents(
         circuitBreakerTripped: false,
         memoryAvailableMb: availableMb,
         concurrencyUsed: 0,
+        missionId,
         haltedWarning: memDecision.memoryWarning,
       });
       const persisted = persistDispatchMessages({
@@ -428,6 +439,7 @@ export async function dispatchAgents(
         circuitBreakerTripped: false,
         memoryAvailableMb: availableMb,
         concurrencyUsed: 0,
+        missionId,
       };
       if (input.requestId) responseCache.set(turnId, result);
       return result;
@@ -612,6 +624,7 @@ export async function dispatchAgents(
           toolCount: seenTools.size + fallbackToolCount,
           iteration,
           engine: usedEngine,
+          missionId,
         };
       } catch (err) {
         if (signal.aborted || (err instanceof Error && err.name === 'AbortError')) {
@@ -625,6 +638,7 @@ export async function dispatchAgents(
           durationMs: Math.round(performance.now() - started),
           toolCount: seenTools.size + fallbackToolCount,
           iteration,
+          missionId,
         };
       } finally {
         updateAgentRuntimeStatus(
@@ -662,6 +676,7 @@ export async function dispatchAgents(
               durationMs: 0,
               toolCount: 0,
               iteration: iter,
+              missionId,
             });
             circuitBreakerTripped = true;
             break;
@@ -725,6 +740,7 @@ export async function dispatchAgents(
       circuitBreakerTripped,
       memoryAvailableMb: availableMb,
       concurrencyUsed: maxConcurrencyUsed,
+      missionId,
     });
 
     const persisted = persistDispatchMessages({
@@ -744,6 +760,7 @@ export async function dispatchAgents(
       memoryAvailableMb: availableMb,
       concurrencyUsed: maxConcurrencyUsed,
       engineUsed: input.engine,
+      missionId,
     };
     if (input.requestId) responseCache.set(turnId, response);
     return response;

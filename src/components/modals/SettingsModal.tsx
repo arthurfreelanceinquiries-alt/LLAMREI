@@ -1,9 +1,10 @@
 import { Bot, KeyRound, Palette, RefreshCw, ShieldCheck, X } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { aiProviderLabels } from '../../lib/ai-provider-options';
+import { apiRequest } from '../../lib/api-client';
 import { usePendingAction } from '../../lib/use-pending-action';
 import { THEME_META, useTheme } from '../../theme/ThemeContext';
-import type { AiProviderCatalogSummary, AiProviderId, BootstrapPayload, ThemeId } from '../../types/llamrei';
+import type { AiProviderCatalogSummary, AiProviderId, BootstrapPayload, OfficeCodeIdeWatcherStatus, ThemeId } from '../../types/llamrei';
 import { Control } from '../ui/Control';
 import { DialogPanel } from '../ui/DialogPanel';
 import { ModelLatencyPanel } from './ModelLatencyPanel';
@@ -69,6 +70,7 @@ function initialPreferences(settings: Props['settings'], theme: ThemeId) {
     ai_auto_execute_local_actions: settings.ai_auto_execute_local_actions === true,
     paid_billing_verified: settings.paid_billing_verified === true,
     ai_allow_cloud_chat_context: settings.ai_allow_cloud_chat_context === true,
+    antigravity_ide_watcher_enabled: settings.antigravity_ide_watcher_enabled === true,
     notion_database_id: String(read('notion_database_id', '')),
     composio_user_id: String(read('composio_user_id', 'llamrei_local')),
   };
@@ -85,8 +87,48 @@ export function SettingsModal({
   const [secrets, setSecrets] = useState<Record<string, string>>({});
   const [notice, setNotice] = useState('');
   const [validation, setValidation] = useState('');
+  const [ideWatcherStatus, setIdeWatcherStatus] = useState<OfficeCodeIdeWatcherStatus | null>(null);
+  const [ideWatcherBusy, setIdeWatcherBusy] = useState(false);
+  const [ideWatcherError, setIdeWatcherError] = useState('');
   const action = usePendingAction();
+
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    void apiRequest<OfficeCodeIdeWatcherStatus>('/api/officecode/ide-watcher')
+      .then((status) => {
+        if (cancelled) return;
+        setIdeWatcherStatus(status);
+        setDraft((current) => ({ ...current, antigravity_ide_watcher_enabled: status.enabled }));
+      })
+      .catch(() => {
+        // Fallback to settings.antigravity_ide_watcher_enabled
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open]);
+
   if (!open) return null;
+
+  async function toggleIdeWatcher(enabled: boolean) {
+    setIdeWatcherBusy(true);
+    setIdeWatcherError('');
+    setNotice('');
+    try {
+      const status = await apiRequest<OfficeCodeIdeWatcherStatus>('/api/officecode/ide-watcher', {
+        method: 'POST',
+        body: { enabled },
+      });
+      setIdeWatcherStatus(status);
+      setDraft((current) => ({ ...current, antigravity_ide_watcher_enabled: status.enabled }));
+      setNotice(status.enabled ? 'Pengamat Antigravity IDE diaktifkan.' : 'Pengamat Antigravity IDE dinonaktifkan.');
+    } catch (err) {
+      setIdeWatcherError(err instanceof Error ? err.message : 'Gagal mengubah status pengamat IDE.');
+    } finally {
+      setIdeWatcherBusy(false);
+    }
+  }
 
   function update<K extends keyof typeof draft>(key: K, value: (typeof draft)[K]) {
     setDraft((current) => ({ ...current, [key]: value }));
@@ -261,6 +303,37 @@ export function SettingsModal({
                 <h3 className="text-sm font-semibold">Penagihan penyedia</h3>
                 <label className="flex min-h-11 items-center gap-2 text-sm"><input type="checkbox" checked={draft.paid_billing_verified} onChange={(event) => update('paid_billing_verified', event.target.checked)} /> Saya sudah memeriksa pengaturan tagihan penyedia AI</label>
                 <p className="text-sm text-[var(--text-secondary)]">Konfirmasi penagihan dan izin konteks cloud disimpan secara terpisah.</p>
+              </div>
+              <div className="themed-card space-y-2 p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-sm font-semibold">Pengamat Antigravity IDE (OfficeCode)</h3>
+                  <span className="font-mono-num rounded bg-[var(--bg-elevated)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)]">
+                    {ideWatcherStatus
+                      ? ideWatcherStatus.enabled
+                        ? ideWatcherStatus.dbFound
+                          ? `Aktif · ${ideWatcherStatus.activeSessions} sesi`
+                          : 'Aktif · DB belum ditemukan'
+                        : 'Nonaktif (default)'
+                      : draft.antigravity_ide_watcher_enabled
+                        ? 'Aktif'
+                        : 'Nonaktif (default)'}
+                  </span>
+                </div>
+                <label className="flex min-h-11 items-center gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={draft.antigravity_ide_watcher_enabled}
+                    disabled={ideWatcherBusy || !!action.pending}
+                    onChange={(event) => void toggleIdeWatcher(event.target.checked)}
+                  />
+                  Izinkan OfficeCode membaca status sesi Antigravity IDE lokal (opt-in)
+                </label>
+                <p className="text-sm text-[var(--text-secondary)]">
+                  Default nonaktif. Pengamat hanya membaca metadata sesi Antigravity IDE lokal secara read-only (tanpa mengirim isi file atau prompt ke cloud); PII dan kredensial disamarkan sebelum ditampilkan.
+                </p>
+                {ideWatcherError && (
+                  <p role="alert" className="text-xs text-[var(--critical)]">{ideWatcherError}</p>
+                )}
               </div>
             </>
           )}

@@ -283,12 +283,35 @@ export function processAutomationTick(now = new Date()): boolean {
   return changed;
 }
 
+const GLOBAL_AUTOMATION_KEY = '__llamreiAutomationInterval';
+let automationInterval: NodeJS.Timeout | null = null;
+
 export function startAutomationWorker(): NodeJS.Timeout {
-  return setInterval(() => {
+  const existing =
+    automationInterval ??
+    ((globalThis as Record<string, unknown>)[GLOBAL_AUTOMATION_KEY] as NodeJS.Timeout | null | undefined ?? null);
+  if (existing) {
+    automationInterval = existing;
+    return existing;
+  }
+  automationInterval = setInterval(() => {
     try {
       processAutomationTick();
     } catch {
       console.error('[automation] Local mission tick failed');
     }
   }, 2000).unref();
+  (globalThis as Record<string, unknown>)[GLOBAL_AUTOMATION_KEY] = automationInterval;
+  return automationInterval;
+}
+
+export function stopAutomationWorker(): void {
+  const existing =
+    automationInterval ??
+    ((globalThis as Record<string, unknown>)[GLOBAL_AUTOMATION_KEY] as NodeJS.Timeout | null | undefined ?? null);
+  if (existing) {
+    clearInterval(existing);
+  }
+  automationInterval = null;
+  (globalThis as Record<string, unknown>)[GLOBAL_AUTOMATION_KEY] = null;
 }

@@ -16,6 +16,7 @@ import { sseBus } from './lib/sse.ts';
 import { routeMedia } from './media/http.ts';
 import { routeMemory } from './memory/http.ts';
 import { purgeExpiredMemory } from './memory/store.ts';
+import { routeIde } from './routes/ide.ts';
 import { routeSystemAndDevices } from './system/http.ts';
 import {
   createOrUpdateHardAlarm,
@@ -171,7 +172,13 @@ import {
   startOfficeCodeProcess,
   stopOfficeCodeProcess,
 } from './services/officecode-bridge.service.ts';
-import { startAntigravityIdeWatcher } from './services/antigravity-ide-watcher.service.ts';
+import {
+  getAntigravityIdeWatcherStatus,
+  IDE_WATCHER_SETTING_KEY,
+  setAntigravityIdeWatcherEnabled,
+  startAntigravityIdeWatcher,
+  stopAntigravityIdeWatcher,
+} from './services/antigravity-ide-watcher.service.ts';
 import { getAgentRoster } from './services/agent-roster.service.ts';
 import { dispatchAgents } from './services/agent-dispatch.service.ts';
 import type { AgentDispatchRequest } from '../shared/ai-protocol.ts';
@@ -220,6 +227,7 @@ async function routeApi(
   if (pathname === '/api/automation' || pathname.startsWith('/api/automation/')) return routeAutomation(req, res, pathname);
   if (pathname === '/api/memory' || pathname.startsWith('/api/memory/')) return routeMemory(req, res, pathname);
   if (pathname === '/api/media' || pathname.startsWith('/api/media/')) return routeMedia(req, res, pathname);
+  if (pathname === '/api/ide' || pathname.startsWith('/api/ide/')) return routeIde(req, res, pathname);
   if (
     pathname === '/api/academic' || pathname.startsWith('/api/academic/') ||
     pathname === '/api/finance' || pathname.startsWith('/api/finance/') ||
@@ -844,6 +852,20 @@ async function routeApi(
     sendJson(res, 200, await retryOfficeCodeBridge());
     return true;
   }
+  if (method === 'GET' && pathname === '/api/officecode/ide-watcher') {
+    sendJson(res, 200, getAntigravityIdeWatcherStatus());
+    return true;
+  }
+  if ((method === 'POST' || method === 'PATCH') && pathname === '/api/officecode/ide-watcher') {
+    const body = await readJsonBody<{ enabled?: unknown }>(req);
+    if (typeof body.enabled !== 'boolean') {
+      throw new HttpBadRequestError(400, 'Field "enabled" harus berupa boolean.');
+    }
+    const status = setAntigravityIdeWatcherEnabled(body.enabled);
+    sseBus.emit('ai:providers_update', { updated: true });
+    sendJson(res, 200, status);
+    return true;
+  }
   if (method === 'GET' && pathname === '/api/officecode/ui') {
     const reqUrl = new URL(req.url ?? '/api/officecode/ui', 'http://127.0.0.1');
     res.writeHead(302, { Location: `/api/officecode/ui/${reqUrl.search}` });
@@ -1111,6 +1133,9 @@ async function routeApi(
   }
   if (method === 'PATCH' && pathname === '/api/settings') {
     const body = await readJsonBody<Record<string, unknown>>(req);
+    if (IDE_WATCHER_SETTING_KEY in body && typeof body[IDE_WATCHER_SETTING_KEY] !== 'boolean') {
+      throw new HttpBadRequestError(400, `Setting "${IDE_WATCHER_SETTING_KEY}" harus berupa boolean.`);
+    }
     const db = getDb();
     const stmt = db.prepare(
       `INSERT INTO app_settings (key, value_json, updated_at) VALUES (?, ?, datetime('now'))
@@ -1118,6 +1143,13 @@ async function routeApi(
     );
     for (const [k, v] of Object.entries(body)) {
       stmt.run(k, JSON.stringify(v));
+    }
+    if (IDE_WATCHER_SETTING_KEY in body) {
+      if (body[IDE_WATCHER_SETTING_KEY] === true) {
+        startAntigravityIdeWatcher();
+      } else {
+        stopAntigravityIdeWatcher();
+      }
     }
     sseBus.emit('ai:providers_update', { updated: true });
     sendJson(res, 200, getAllSettings());

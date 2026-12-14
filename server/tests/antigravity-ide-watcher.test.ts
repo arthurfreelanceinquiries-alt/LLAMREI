@@ -5,10 +5,17 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { closeDb, initDatabase } from '../db/connection.ts';
+import { createLlamreiServer } from '../index.ts';
 import {
   configureAntigravityIdeWatcherForTests,
   extractSanitizedIdePrompt,
+  getAntigravityIdeWatcherStatus,
+  IDE_WATCHER_SETTING_KEY,
+  isAntigravityIdeWatcherEnabled,
+  isAntigravityIdeWatcherRunning,
   pollAntigravityIdeOnce,
+  setAntigravityIdeWatcherEnabled,
+  startAntigravityIdeWatcher,
 } from '../services/antigravity-ide-watcher.service.ts';
 import { configureOfficeCodeBridgeForTests, flushMirrorQueue } from '../services/officecode-bridge.service.ts';
 
@@ -53,7 +60,11 @@ test('antigravity-ide-watcher mirrors desktop IDE turns + subagents and finishes
   const brainDir = path.join(tmpDir, 'brain');
   fs.mkdirSync(brainDir, { recursive: true });
 
-  initDatabase(':memory:');
+  const db = initDatabase(':memory:');
+  db.prepare(
+    `INSERT INTO app_settings (key, value_json) VALUES (?, ?)
+     ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json`,
+  ).run(IDE_WATCHER_SETTING_KEY, JSON.stringify(true));
   const summaryDb = createTempSummaryDb(dbPath);
   const mirrorCalls: Array<{ path: string; body: Record<string, unknown> }> = [];
   let fakeNowMs = Date.now();
@@ -218,4 +229,138 @@ test('antigravity-ide-watcher mirrors desktop IDE turns + subagents and finishes
     true,
   );
   assert.equal(status.activeSessions, 0);
+});
+
+test('A5 privacy-aware observability: watcher defaults off, starts on explicit opt-in, and stops immediately when revoked', async (t) => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'llamrei-ide-optin-'));
+  const dbPath = path.join(tmpDir, 'conversation_summaries.db');
+  const brainDir = path.join(tmpDir, 'brain');
+  fs.mkdirSync(brainDir, { recursive: true });
+
+  initDatabase(':memory:');
+  const summaryDb = createTempSummaryDb(dbPath);
+  const mirrorCalls: Array<{ path: string; body: Record<string, unknown> }> = [];
+  const fakeNowMs = Date.now();
+
+  configureOfficeCodeBridgeForTests({
+    baseUrl: 'http://127.0.0.1:8787',
+    fetchImpl: (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = new URL(String(input));
+      const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
+      mirrorCalls.push({ path: url.pathname, body });
+      return new Response(JSON.stringify({ ok: true }), { status: url.pathname === '/api/mirror/session' ? 201 : 200 });
+    }) as typeof fetch,
+  });
+
+  configureAntigravityIdeWatcherForTests({
+    dbPath,
+    brainDir,
+    pollIntervalMs: 500,
+    nowMs: () => fakeNowMs,
+  });
+
+  const server = createLlamreiServer();
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  const addr = server.address();
+  assert.ok(addr && typeof addr === 'object');
+  const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+  t.after(() => {
+    configureAntigravityIdeWatcherForTests({ reset: true });
+    configureOfficeCodeBridgeForTests({ reset: true });
+    server.close();
+    try {
+      summaryDb.close();
+    } catch {
+      // ignore
+    }
+    closeDb();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  const mainId = '11111111-2222-3333-4444-555555555555';
+  summaryDb.prepare(
+    `INSERT INTO conversation_summaries
+      (conversation_id, title, last_modified_time, workspace_uris, status, source, agent_name, parent_conversation_id, not_fully_idle, killed)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(mainId, 'Sensitive Session', new Date(fakeNowMs).toISOString(), '["file:///tmp/secret"]', 'CASCADE_RUN_STATUS_RUNNING', '', '', '', 1, 0);
+
+  // 1. Default off: startAntigravityIdeWatcher() and pollAntigravityIdeOnce() must NOT watch or read DB
+  assert.equal(isAntigravityIdeWatcherEnabled(), false);
+  startAntigravityIdeWatcher();
+  assert.equal(isAntigravityIdeWatcherRunning(), false);
+  const initialPoll = pollAntigravityIdeOnce();
+  await flushMirrorQueue();
+  assert.equal(initialPoll.enabled, false);
+  assert.equal(initialPoll.dbFound, false);
+  assert.equal(initialPoll.activeSessions, 0);
+  assert.equal(mirrorCalls.length, 0);
+
+  // 2. GET /api/officecode/ide-watcher reports disabled
+  const getRes = await fetch(`${baseUrl}/api/officecode/ide-watcher`);
+  assert.equal(getRes.status, 200);
+  const getBody = (await getRes.json()) as { enabled: boolean; activeSessions: number };
+  assert.equal(getBody.enabled, false);
+  assert.equal(getBody.activeSessions, 0);
+
+  // 3. Reject non-boolean toggle
+  const badRes = await fetch(`${baseUrl}/api/officecode/ide-watcher`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enabled: 'yes' }),
+  });
+  assert.equal(badRes.status, 400);
+
+  // 4. Explicit opt-in via POST /api/officecode/ide-watcher starts watcher immediately
+  const enableRes = await fetch(`${baseUrl}/api/officecode/ide-watcher`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enabled: true }),
+  });
+  assert.equal(enableRes.status, 200);
+  const enableBody = (await enableRes.json()) as { enabled: boolean; dbFound: boolean; activeSessions: number };
+  await flushMirrorQueue();
+  assert.equal(enableBody.enabled, true);
+  assert.equal(enableBody.dbFound, true);
+  assert.equal(enableBody.activeSessions, 1);
+  assert.equal(isAntigravityIdeWatcherRunning(), true);
+  assert.equal(mirrorCalls.some((c) => c.path === '/api/mirror/session'), true);
+
+  // 5. Revoking via POST /api/officecode/ide-watcher stops watcher immediately & closes active sessions
+  const disableRes = await fetch(`${baseUrl}/api/officecode/ide-watcher`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enabled: false }),
+  });
+  assert.equal(disableRes.status, 200);
+  const disableBody = (await disableRes.json()) as { enabled: boolean; activeSessions: number };
+  await flushMirrorQueue();
+  assert.equal(disableBody.enabled, false);
+  assert.equal(disableBody.activeSessions, 0);
+  assert.equal(isAntigravityIdeWatcherRunning(), false);
+  assert.equal(mirrorCalls.some((c) => c.path === '/api/mirror/finish'), true);
+
+  // 6. Toggling via PATCH /api/settings also starts & stops immediately
+  const patchOn = await fetch(`${baseUrl}/api/settings`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ [IDE_WATCHER_SETTING_KEY]: true }),
+  });
+  assert.equal(patchOn.status, 200);
+  assert.equal(isAntigravityIdeWatcherEnabled(), true);
+  assert.equal(isAntigravityIdeWatcherRunning(), true);
+
+  const patchOff = await fetch(`${baseUrl}/api/settings`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ [IDE_WATCHER_SETTING_KEY]: false }),
+  });
+  assert.equal(patchOff.status, 200);
+  assert.equal(isAntigravityIdeWatcherEnabled(), false);
+  assert.equal(isAntigravityIdeWatcherRunning(), false);
+
+  // Ensure helper works directly too
+  const directStatus = setAntigravityIdeWatcherEnabled(false);
+  assert.equal(directStatus.enabled, false);
+  assert.equal(getAntigravityIdeWatcherStatus().enabled, false);
 });

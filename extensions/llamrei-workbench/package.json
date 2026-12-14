@@ -1,0 +1,70 @@
+{
+  "name": "llamrei-workbench",
+  "displayName": "LLAMREI Hub",
+  "description": "LLAMREI Personal AI Command Hub inside VS Code alongside Google Antigravity.",
+  "version": "0.1.0",
+  "publisher": "llamrei",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "activationEvents": [
+    "onStartupFinished",
+    "onView:llamreiHub.modules",
+    "onCommand:llamreiWorkbench.open",
+    "onCommand:llamreiWorkbench.openModule",
+    "onCommand:llamreiWorkbench.openExternal",
+    "onCommand:llamreiWorkbench.restartCore"
+  ],
+  "main": "./extension.js",
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "llamrei-hub",
+          "title": "LLAMREI Hub",
+          "icon": "media/llamrei.svg"
+        }
+      ]
+    },
+    "views": {
+      "llamrei-hub": [
+        {
+          "id": "llamreiHub.modules",
+          "name": "LLAMREI Modules"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "llamreiWorkbench.open",
+        "title": "LLAMREI: Open Hub",
+        "icon": "$(rocket)"
+      },
+      {
+        "command": "llamreiWorkbench.openModule",
+        "title": "LLAMREI: Open Module"
+      },
+      {
+        "command": "llamreiWorkbench.openExternal",
+        "title": "LLAMREI: Open in Browser",
+        "icon": "$(link-external)"
+      },
+      {
+        "command": "llamreiWorkbench.restartCore",
+        "title": "LLAMREI: Start / Reconnect Core (:4321)",
+        "icon": "$(refresh)"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "llamreiWorkbench.open",
+        "key": "ctrl+alt+l",
+        "mac": "cmd+alt+l"
+      }
+    ]
+  }
+}

@@ -12,6 +12,8 @@ import type { PhoneCommandFeedback } from './components/phonehub/PhoneHubView';
 import { FocusedChatModal } from './components/watags/FocusedChatModal';
 import { Control } from './components/ui/Control';
 import { DialogPanel } from './components/ui/DialogPanel';
+import { ErrorState } from './components/ui/ErrorState';
+import { OfflineState } from './components/ui/OfflineState';
 import { WorkspaceSection } from './components/ui/WorkspaceSection';
 import { isActiveAlarm } from './lib/alarm-state';
 import { listTaskStatuses } from './lib/task-status';
@@ -19,9 +21,6 @@ import { apiRequest } from './lib/api-client';
 import {
   fetchAgentRoster,
   fetchOfficeCodeHealth,
-  retryOfficeCode,
-  startOfficeCode,
-  stopOfficeCode,
   streamAgentReply,
   type AgentRequest,
   type AgentRequestControls,
@@ -50,7 +49,7 @@ const ScheduledChatCenter = lazy(() => import('./components/messaging/ScheduledC
 const WaTagInboxView = lazy(() => import('./components/messaging/WaTagInboxView').then(({ WaTagInboxView }) => ({ default: WaTagInboxView })));
 const TradingJournalView = lazy(() => import('./components/trader/TradingJournalView').then(({ TradingJournalView }) => ({ default: TradingJournalView })));
 const GoalsAndLifeOsView = lazy(() => import('./components/goals/GoalsAndLifeOsView').then(({ GoalsAndLifeOsView }) => ({ default: GoalsAndLifeOsView })));
-const StudioView = lazy(() => import('./components/studio/StudioView').then(({ StudioView }) => ({ default: StudioView })));
+const IdeWorkbenchView = lazy(() => import('./components/ide/IdeWorkbenchView').then(({ IdeWorkbenchView }) => ({ default: IdeWorkbenchView })));
 const IntegrationsHubView = lazy(() => import('./components/integrations/IntegrationsHubView').then(({ IntegrationsHubView }) => ({ default: IntegrationsHubView })));
 const AcademicView = lazy(() => import('./components/academic/AcademicView').then(({ AcademicView }) => ({ default: AcademicView })));
 const FinanceView = lazy(() => import('./components/finance/FinanceView').then(({ FinanceView }) => ({ default: FinanceView })));
@@ -59,14 +58,53 @@ const ResearchDocsView = lazy(() => import('./components/research/ResearchDocsVi
 const SystemHealthView = lazy(() => import('./components/system/SystemHealthView').then(({ SystemHealthView }) => ({ default: SystemHealthView })));
 const SettingsModal = lazy(() => import('./components/modals/SettingsModal').then(({ SettingsModal }) => ({ default: SettingsModal })));
 
+const INITIAL_TAB_ALIASES: Record<string, NavTab> = {
+  overview: 'morning',
+  morning: 'morning',
+  ide: 'ide',
+  studio: 'ide',
+  tasks: 'clickup',
+  clickup: 'clickup',
+  calendar: 'calendar',
+  memory: 'knowledge',
+  knowledge: 'knowledge',
+  missions: 'automation',
+  automations: 'automation',
+  automation: 'automation',
+  inbox: 'inbox',
+  watags: 'watags',
+  scheduler: 'scheduler',
+  journal: 'journal',
+  academic: 'academic',
+  finance: 'finance',
+  crm: 'crm',
+  research: 'research',
+  integrations: 'integrations',
+  lifeos: 'goals',
+  goals: 'goals',
+  devices: 'phonehub',
+  phonehub: 'phonehub',
+  system: 'system',
+};
+
+function readInitialTab(): NavTab {
+  try {
+    const raw = new URLSearchParams(window.location.search).get('tab')?.trim().toLowerCase();
+    if (raw && raw in INITIAL_TAB_ALIASES) {
+      return INITIAL_TAB_ALIASES[raw];
+    }
+  } catch {
+    // ignore URL parsing errors
+  }
+  return 'morning';
+}
+
 function DashboardShell() {
   const [data, setData] = useState<BootstrapPayload | null>(null);
   const [agentRoster, setAgentRoster] = useState<AgentRosterEntry[]>([]);
   const [officeCodeHealth, setOfficeCodeHealth] = useState<OfficeCodeHealth | null>(null);
   const [recentOfficeEvents, setRecentOfficeEvents] = useState<OfficeEventNotification[]>([]);
-  const [officeBusyAction, setOfficeBusyAction] = useState<'start' | 'stop' | 'retry' | 'health' | null>(null);
-  const [officeError, setOfficeError] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<NavTab>('morning');
+  const [activeTab, setActiveTab] = useState<NavTab>(readInitialTab);
   const [calendarTarget, setCalendarTarget] = useState<(CalendarTarget & { request: number }) | null>(null);
   const [memoryTarget, setMemoryTarget] = useState<{ id: string; request: number }>();
   const bootstrapRequest = useRef(0);
@@ -354,14 +392,15 @@ function DashboardShell() {
     return (
       <div className="min-h-screen grid place-content-center gap-3 text-center p-4">
         {bootstrapError ? (
-          <>
-            <p role="alert">Workspace belum dapat dimuat. Periksa koneksi lalu coba lagi.</p>
-            <Control onClick={() => {
+          <ErrorState
+            title="Workspace belum dapat dimuat"
+            message="Periksa koneksi ke LLAMREI Core lalu coba lagi."
+            onRetry={() => {
               setBootstrapError(false);
               void loadBootstrap().catch(() => setBootstrapError(true));
-            }}>Coba lagi</Control>
-          </>
-        ) : <p role="status">Memuat workspace…</p>}
+            }}
+          />
+        ) : <p role="status" className="text-sm text-[var(--text-secondary)]">Memuat workspace…</p>}
       </div>
     );
   }
@@ -412,22 +451,6 @@ function DashboardShell() {
     });
     void refreshAfterMutation();
     return result;
-  };
-
-  const runOfficeAction = async (
-    action: 'start' | 'stop' | 'retry' | 'health',
-    fn: () => Promise<OfficeCodeHealth>,
-  ) => {
-    setOfficeBusyAction(action);
-    setOfficeError(null);
-    try {
-      const nextHealth = await fn();
-      setOfficeCodeHealth(nextHealth);
-    } catch (err) {
-      setOfficeError(err instanceof Error ? err.message : 'Gagal menghubungi endpoint OfficeCode.');
-    } finally {
-      setOfficeBusyAction(null);
-    }
   };
 
   const prepareCopilotDraft = (prompt: string, context?: Record<string, unknown>) => {
@@ -511,10 +534,26 @@ function DashboardShell() {
         mediaActive={{ mic: micActive, screen: activeMedia.screen, camera: activeMedia.camera, speaking: speakingActive }}
         isCopilotOpen={copilotOpen}
         isNavigationOpen={isCompact ? navigationOpen : desktopSidebar}
+        coreHealth={liveUpdates ? 'healthy' : 'degraded'}
         onToggleNavigation={() => isCompact ? setNavigationOpen((open) => !open) : setDesktopSidebar((open) => !open)}
         onToggleCopilot={toggleCopilot}
         onOpenCommandPalette={() => setCmdOpen(true)}
         onOpenSettings={() => setSettingsOpen(true)}
+        onOpenIde={async () => {
+          try {
+            const res = await fetch('/api/system/open-ide', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({}),
+            });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data?.error ?? 'Gagal membuka Antigravity IDE');
+            setToast({ text: `Membuka Antigravity IDE (${data.workspacePath})...` });
+          } catch (error) {
+            setToast({ text: error instanceof Error ? error.message : 'Gagal membuka Antigravity IDE' });
+          }
+        }}
+        onOpenSystemHealth={() => navigateTab('system')}
         onOpenMediaControls={() => setMediaOpen(true)}
         onOpenAlarms={() => data.nextAlarm
           ? openCalendarTarget({ kind: 'alarm', id: data.nextAlarm.id })
@@ -549,10 +588,11 @@ function DashboardShell() {
       )}
 
       {!liveUpdates && (
-        <div className="flex flex-wrap items-center justify-between gap-1 border-b border-[var(--border-subtle)] bg-[var(--bg-panel)] px-3 py-1">
-          <span role="status" className="text-sm text-[var(--text-secondary)]">Pembaruan otomatis terputus.</span>
-          <Control onClick={() => void loadBootstrap().catch(() => setToast({ text: 'Data belum dapat dimuat ulang.' }))}>Muat ulang data</Control>
-        </div>
+        <OfflineState
+          compact
+          title="Pembaruan otomatis terputus."
+          onRetry={() => void loadBootstrap().catch(() => setToast({ text: 'Data belum dapat dimuat ulang.' }))}
+        />
       )}
 
       {/* 3-PANEL HYBRID WORKSPACE */}
@@ -579,11 +619,11 @@ function DashboardShell() {
                 Ringkasan Pagi
               </Control>
               <Control
-                data-tab="studio"
-                className={`${activeTab === 'studio' ? 'ds-control--primary' : 'ds-control--outline'} !h-9`}
-                onClick={() => navigateTab('studio')}
+                data-tab="ide"
+                className={`${activeTab === 'ide' || activeTab === 'studio' ? 'ds-control--primary' : 'ds-control--outline'} !h-9`}
+                onClick={() => navigateTab('ide')}
               >
-                Antigravity Studio
+                LLAMREI IDE
               </Control>
             </nav>
           )}
@@ -1027,30 +1067,14 @@ function DashboardShell() {
             />
           )}
 
-          {activeTab === 'studio' && (
-            <StudioView
+          {(activeTab === 'ide' || activeTab === 'studio') && (
+            <IdeWorkbenchView
               messages={data.chatMessages}
               auditLogs={data.auditLogs}
-              aiProviders={data.aiProviders}
               agentRoster={agentRoster}
               officeCodeHealth={officeCodeHealth}
               recentOfficeEvents={recentOfficeEvents}
-              officeBusyAction={officeBusyAction}
-              officeError={officeError}
               onSendPrompt={sendPromptToLlamrei}
-              onDispatchCompleted={(res) => {
-                setData((current) => {
-                  if (!current) return current;
-                  const received = [res.userMessage, res.assistantMessage].filter(
-                    (msg) => msg && !current.chatMessages.some(({ id }) => id === msg.id),
-                  );
-                  return received.length ? { ...current, chatMessages: [...current.chatMessages, ...received] } : current;
-                });
-                void fetchAgentRoster()
-                  .then((r) => setAgentRoster(r.agents))
-                  .catch(() => undefined);
-                void refreshAfterMutation();
-              }}
               onApproveAudit={async (auditId) => {
                 await apiRequest(`/api/agent/audit/${auditId}/approve`, { method: 'POST', body: {} });
                 await loadBootstrap();
@@ -1059,11 +1083,6 @@ function DashboardShell() {
                 await apiRequest(`/api/agent/audit/${auditId}/undo`, { method: 'POST', body: {} });
                 await loadBootstrap();
               }}
-              onOpenMemory={openMemory}
-              onCheckOfficeHealth={() => runOfficeAction('health', fetchOfficeCodeHealth)}
-              onStartOfficeCode={() => runOfficeAction('start', startOfficeCode)}
-              onStopOfficeCode={() => runOfficeAction('stop', stopOfficeCode)}
-              onRetryOfficeCode={() => runOfficeAction('retry', retryOfficeCode)}
             />
           )}
 

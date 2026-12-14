@@ -8,8 +8,11 @@ import { closeDb, getDb, initDatabase } from '../db/connection.ts';
 import {
   approveScheduledMessage,
   createScheduledMessageDraft,
+  isBackgroundDaemonsRunning,
   listScheduledMessages,
   processDueScheduledMessagesTick,
+  startBackgroundDaemons,
+  stopBackgroundDaemons,
   updateScheduledMessageStatus,
 } from '../services/scheduler.service.ts';
 
@@ -129,4 +132,39 @@ test('scheduler preserves ambiguous outcomes without retrying a transport failur
   assert.equal(messages.find((message) => message.id === fresh.id)?.status, 'sending');
   assert.deepEqual(await processDueScheduledMessagesTick(dueTime), []);
   assert.equal(fetchMock.mock.callCount(), 2);
+});
+
+test('A2: startBackgroundDaemons prevents duplicate interval registration on re-init', (t) => {
+  const originalSetInterval = globalThis.setInterval;
+  const originalClearInterval = globalThis.clearInterval;
+  let intervalCalls = 0;
+  let clearCalls = 0;
+  globalThis.setInterval = ((...args: Parameters<typeof setInterval>) => {
+    intervalCalls += 1;
+    return originalSetInterval(...args);
+  }) as typeof setInterval;
+  globalThis.clearInterval = ((id: Parameters<typeof clearInterval>[0]) => {
+    clearCalls += 1;
+    return originalClearInterval(id);
+  }) as typeof clearInterval;
+
+  t.after(() => {
+    stopBackgroundDaemons();
+    globalThis.setInterval = originalSetInterval;
+    globalThis.clearInterval = originalClearInterval;
+  });
+
+  stopBackgroundDaemons();
+  assert.equal(isBackgroundDaemonsRunning(), false);
+
+  startBackgroundDaemons();
+  startBackgroundDaemons();
+  startBackgroundDaemons();
+
+  assert.equal(isBackgroundDaemonsRunning(), true);
+  assert.equal(intervalCalls, 1);
+
+  stopBackgroundDaemons();
+  assert.equal(isBackgroundDaemonsRunning(), false);
+  assert.equal(clearCalls, 1);
 });

@@ -8,22 +8,22 @@ set -e
 
 APP_DIR="/home/arthurreezan/Documents/Proyek-AI/LLAMREI"
 LOG_FILE="$HOME/.llamrei-server.log"
-PORT_FRONTEND="5173"
 PORT_BACKEND="4321"
+CORE_URL="http://127.0.0.1:${PORT_BACKEND}"
 
 export PATH="$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
 
-# 1. Check if server is already running
+# 1. Check if LLAMREI Core (:4321) is already running (singleton attach)
 is_server_ready() {
-  curl -s -o /dev/null -w "%{http_code}" "http://localhost:${PORT_FRONTEND}/" 2>/dev/null | grep -qE "200|304"
+  curl -sf "${CORE_URL}/api/health" >/dev/null 2>&1
 }
 
 if ! is_server_ready; then
   cd "$APP_DIR"
-  echo "[$(date '+%Y-%m-%d %H:%M:%S')] [launcher] Starting Llamrei dev server..." >> "$LOG_FILE"
-  nohup npm run dev >> "$LOG_FILE" 2>&1 &
-  
-  # Wait up to 12 seconds for Vite & Backend to accept requests
+  echo "[$(date '+%Y-%m-%d %H:%M:%S')] [launcher] Starting LLAMREI Core (production)..." >> "$LOG_FILE"
+  NODE_ENV=production LLAMREI_HOST=127.0.0.1 LLAMREI_PORT="${PORT_BACKEND}" nohup node server/index.ts >> "$LOG_FILE" 2>&1 &
+
+  # Wait up to 12 seconds for Core (:4321) to accept requests
   for _ in $(seq 1 24); do
     if is_server_ready; then
       break
@@ -32,8 +32,8 @@ if ! is_server_ready; then
   done
 fi
 
-# 2. Open as dedicated App Window
-APP_URL="http://localhost:${PORT_FRONTEND}/"
+# 2. Open LLAMREI as dedicated App Window wrapping Antigravity
+APP_URL="${CORE_URL}/"
 
 if command -v brave-browser >/dev/null 2>&1; then
   # Standalone app mode: sleek native frame, no address/tab bars

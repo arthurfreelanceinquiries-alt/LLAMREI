@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
-import { Bell, Bot, Camera, Menu, MessageCircle, Mic, PanelLeft, Search, Settings, Smartphone } from 'lucide-react';
+import { Bell, Bot, Camera, Code2, Menu, MessageCircle, Mic, PanelLeft, Search, Settings, Smartphone } from 'lucide-react';
 import type { AlarmReminderItem, BaileysStatus, MarketSessionItem, PairedDeviceItem } from '../../types/llamrei';
 import { Control } from '../ui/Control';
+import { CoreHealthIndicator, type CoreHealthStatus } from '../ui/CoreHealthIndicator';
 
 interface Props {
   marketSessions: MarketSessionItem[];
@@ -11,10 +12,13 @@ interface Props {
   mediaActive?: { mic: boolean; screen: boolean; camera: boolean; speaking: boolean };
   isCopilotOpen: boolean;
   isNavigationOpen: boolean;
+  coreHealth?: CoreHealthStatus;
   onToggleNavigation: () => void;
   onToggleCopilot: () => void;
   onOpenCommandPalette: () => void;
   onOpenSettings: () => void;
+  onOpenIde?: () => void;
+  onOpenSystemHealth?: () => void;
   onOpenMediaControls?: () => void;
   onOpenAlarms: () => void;
   onOpenPhoneHub: () => void;
@@ -22,8 +26,8 @@ interface Props {
 }
 
 export function TopCommandBar({
-  marketSessions, nextAlarm, device, baileysStatus, mediaActive, isCopilotOpen, isNavigationOpen,
-  onToggleNavigation, onToggleCopilot, onOpenCommandPalette, onOpenSettings, onOpenMediaControls,
+  marketSessions, nextAlarm, device, baileysStatus, mediaActive, isCopilotOpen, isNavigationOpen, coreHealth = 'healthy',
+  onToggleNavigation, onToggleCopilot, onOpenCommandPalette, onOpenSettings, onOpenIde, onOpenSystemHealth, onOpenMediaControls,
   onOpenAlarms, onOpenPhoneHub, onOpenFocusedChat,
 }: Props) {
   const [clock, setClock] = useState('');
@@ -86,6 +90,16 @@ export function TopCommandBar({
           >
             {mediaActive?.mic ? <Mic aria-hidden="true" /> : <Camera aria-hidden="true" />}
             {anyMediaActive && <span className="workspace-status-dot" aria-hidden="true" />}
+          </Control>
+        )}
+        <CoreHealthIndicator
+          status={coreHealth}
+          onClick={onOpenSystemHealth}
+          className="hidden sm:inline-flex"
+        />
+        {onOpenIde && (
+          <Control aria-label="Buka di Antigravity IDE" title="Buka di Antigravity IDE (On-Demand)" onClick={onOpenIde}>
+            <Code2 aria-hidden="true" />
           </Control>
         )}
         <Control aria-label="JARVIS" aria-pressed={isCopilotOpen} aria-keyshortcuts="Control+J Meta+J" className="workspace-copilot-trigger" onClick={onToggleCopilot}>

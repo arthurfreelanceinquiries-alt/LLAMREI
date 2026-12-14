@@ -1,4 +1,4 @@
-import { AlertTriangle, Eye, EyeOff, Monitor, Play, Power, RefreshCw, RotateCcw } from 'lucide-react';
+import { AlertTriangle, Eye, EyeOff, Monitor, Play, Power, RefreshCw, RotateCcw, ShieldCheck } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTheme } from '../theme/ThemeContext';
 import type { OfficeCodeHealth, OfficeEventNotification, ThemeId } from '../types/llamrei';
@@ -238,16 +238,32 @@ export function OfficePanel({
                 />
                 {isOnline ? 'Online' : 'Offline'}
               </span>
-              {health?.antigravityIdeWatcher?.enabled && (
+              {health && (
                 <span
                   className={`font-mono-num rounded px-1.5 py-0.5 text-[11px] ${
-                    health.antigravityIdeWatcher.activeSessions > 0
-                      ? 'bg-emerald-500/15 text-[var(--success)]'
-                      : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)]'
+                    !health.antigravityIdeWatcher?.enabled
+                      ? 'bg-[var(--bg-elevated)] text-[var(--text-secondary)]'
+                      : !health.antigravityIdeWatcher.dbFound
+                        ? 'bg-amber-500/15 text-[var(--attention)]'
+                        : health.antigravityIdeWatcher.activeSessions > 0
+                          ? 'bg-emerald-500/15 text-[var(--success)]'
+                          : 'bg-[var(--bg-elevated)] text-[var(--core)]'
                   }`}
-                  title="Membaca sesi Antigravity IDE desktop secara read-only"
+                  title={
+                    !health.antigravityIdeWatcher?.enabled
+                      ? 'Pengamat Antigravity IDE nonaktif (opt-in di Pengaturan → Privasi)'
+                      : !health.antigravityIdeWatcher.dbFound
+                        ? 'Pengamat aktif, database state.vscdb Antigravity IDE belum ditemukan'
+                        : 'Membaca metadata sesi Antigravity IDE desktop secara read-only dengan redaksi PII'
+                  }
                 >
-                  IDE{health.antigravityIdeWatcher.activeSessions > 0 ? `: ${health.antigravityIdeWatcher.activeSessions} aktif` : ' siap'}
+                  {!health.antigravityIdeWatcher?.enabled
+                    ? 'IDE: Off (Opt-in)'
+                    : !health.antigravityIdeWatcher.dbFound
+                      ? 'IDE: DB tidak ditemukan'
+                      : health.antigravityIdeWatcher.activeSessions > 0
+                        ? `IDE: ${health.antigravityIdeWatcher.activeSessions} sesi (RO)`
+                        : 'IDE: Siap · 0 sesi'}
                 </span>
               )}
               {health && (health.queuedCount > 0 || health.droppedCount > 0) && (
@@ -352,6 +368,16 @@ export function OfficePanel({
 
       {!collapsed && (
         <div className="flex min-h-0 flex-col">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-void)] px-3 py-1.5 text-[11px] text-[var(--text-secondary)]">
+            <span className="inline-flex items-center gap-1.5">
+              <ShieldCheck size={13} aria-hidden="true" className="shrink-0 text-[var(--core)]" />
+              {health?.antigravityIdeWatcher?.enabled
+                ? health.antigravityIdeWatcher.dbFound
+                  ? 'Observer IDE aktif (read-only lokal): hanya metadata sesi yang dibaca, PII & kredensial disamarkan.'
+                  : 'Observer IDE aktif, tetapi database sesi IDE lokal (state.vscdb) belum terdeteksi.'
+                : 'Observer Antigravity IDE nonaktif (opt-in di Pengaturan → Privasi). Hanya event bridge lokal yang ditampilkan.'}
+            </span>
+          </div>
           {isOnline ? (
             <div
               className="relative w-full bg-[var(--bg-void)]"

@@ -1,4 +1,8 @@
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { DomainKey } from '../../shared/ai-protocol.ts';
+import { DOMAIN_KEYS, DOMAIN_REGISTRY } from '../ai/domain-registry.ts';
 import { HttpBadRequestError, readJsonBody, sendJson } from '../lib/http.ts';
 import {
   listTrustedDevicesState,
@@ -25,6 +29,39 @@ export async function routeSystemAndDevices(req: IncomingMessage, res: ServerRes
   if (pathname === '/api/system/privacy/redact-preview' && method === 'POST') {
     const body = await readJsonBody<{ text?: string }>(req);
     sendJson(res, 200, previewPiiScrubbing(typeof body.text === 'string' ? body.text : ''));
+    return true;
+  }
+  if (pathname === '/api/system/open-ide' && method === 'POST') {
+    const body = await readJsonBody<{ domain?: unknown; workspacePath?: unknown }>(req);
+    const allowedDirs = new Set<string>([
+      '/home/arthurreezan/Documents/Proyek-AI/LLAMREI',
+      ...Object.values(DOMAIN_REGISTRY).flatMap((d) => [...d.dirs]),
+    ]);
+    let targetDir = '/home/arthurreezan/Documents/Proyek-AI/LLAMREI';
+    if (typeof body.domain === 'string' && body.domain.trim()) {
+      const domainKey = body.domain.trim() as DomainKey;
+      if (!DOMAIN_KEYS.includes(domainKey)) {
+        throw new HttpBadRequestError(400, `Domain tidak dikenal: ${body.domain}`);
+      }
+      targetDir = DOMAIN_REGISTRY[domainKey].dirs[0] ?? targetDir;
+    }
+    if (typeof body.workspacePath === 'string' && body.workspacePath.trim()) {
+      const requested = body.workspacePath.trim();
+      if (!allowedDirs.has(requested)) {
+        throw new HttpBadRequestError(403, 'Workspace path di luar daftar domain yang diizinkan.');
+      }
+      targetDir = requested;
+    }
+    if (!fs.existsSync(targetDir)) {
+      throw new HttpBadRequestError(404, `Direktori workspace tidak ditemukan: ${targetDir}`);
+    }
+    const ideBin = process.env.LLAMREI_IDE_BIN || '/home/arthurreezan/Downloads/AI/Antigravity-IDE/antigravity-ide';
+    if (!fs.existsSync(ideBin)) {
+      throw new HttpBadRequestError(404, `Binary Antigravity IDE tidak ditemukan: ${ideBin}`);
+    }
+    const child = spawn(ideBin, [targetDir], { detached: true, stdio: 'ignore' });
+    child.unref();
+    sendJson(res, 200, { ok: true, workspacePath: targetDir });
     return true;
   }
 
