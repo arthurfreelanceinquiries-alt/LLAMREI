@@ -16,6 +16,7 @@ export type {
   DispatchEngine,
   DomainKey,
   OfficeCodeHealth,
+  OfficeCodeIdeWatcherStatus,
   OfficeEventNotification,
 } from '../../shared/ai-protocol';
 
@@ -24,6 +25,7 @@ export type ThemeId = 'tactical' | 'hybrid' | 'obsidian' | 'bento' | 'light';
 export type NavTab =
   | 'morning'
   | 'studio'
+  | 'ide'
   | 'clickup'
   | 'calendar'
   | 'knowledge'

@@ -115,6 +115,7 @@ export interface AgentDispatchRunSummary {
   iteration?: number;
   auditVerdict?: 'PASS' | 'REVISE' | 'BLOCK' | null;
   engine?: ModelProvider;
+  missionId?: string;
 }
 
 export interface AgentDispatchRequest {
@@ -125,6 +126,7 @@ export interface AgentDispatchRequest {
   parallel?: boolean;
   sessionId?: string;
   requestId?: string;
+  missionId?: string;
   requireAudit?: boolean;
   engine?: DispatchEngine;
   confirmTradingHold?: boolean;
@@ -155,4 +157,5 @@ export interface AgentDispatchResponse {
   memoryAvailableMb: number;
   concurrencyUsed: number;
   engineUsed?: DispatchEngine;
+  missionId?: string;
 }

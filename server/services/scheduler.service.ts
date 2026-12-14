@@ -278,11 +278,24 @@ export async function processDueScheduledMessagesTick(now = new Date()): Promise
   }
 }
 
+const GLOBAL_SCHEDULER_KEY = '__llamreiSchedulerInterval';
 let schedulerInterval: NodeJS.Timeout | null = null;
 let tickCounter = 0;
 
+function getGlobalSchedulerInterval(): NodeJS.Timeout | null {
+  return (globalThis as Record<string, unknown>)[GLOBAL_SCHEDULER_KEY] as NodeJS.Timeout | null | undefined ?? null;
+}
+
+function setGlobalSchedulerInterval(timer: NodeJS.Timeout | null): void {
+  (globalThis as Record<string, unknown>)[GLOBAL_SCHEDULER_KEY] = timer;
+}
+
+export function isBackgroundDaemonsRunning(): boolean {
+  return Boolean(schedulerInterval || getGlobalSchedulerInterval());
+}
+
 export function startBackgroundDaemons(): void {
-  if (schedulerInterval) return;
+  if (schedulerInterval || getGlobalSchedulerInterval()) return;
   tickCounter = 0;
   const processScheduledMessages = () => {
     void processDueScheduledMessagesTick().catch(() => console.error('[scheduler] Scheduled message tick failed'));
@@ -292,11 +305,15 @@ export function startBackgroundDaemons(): void {
     void processDueAlarmsTick().catch(() => console.error('[scheduler] Alarm tick failed'));
     if (tickCounter === 1 || tickCounter % 15 === 0) processScheduledMessages();
   }, 1000);
+  schedulerInterval.unref();
+  setGlobalSchedulerInterval(schedulerInterval);
 }
 
 export function stopBackgroundDaemons(): void {
-  if (schedulerInterval) {
-    clearInterval(schedulerInterval);
-    schedulerInterval = null;
+  const existing = schedulerInterval ?? getGlobalSchedulerInterval();
+  if (existing) {
+    clearInterval(existing);
   }
+  schedulerInterval = null;
+  setGlobalSchedulerInterval(null);
 }

@@ -79,6 +79,21 @@ export function isValidDomainKey(value: unknown): value is DomainKey {
   return typeof value === 'string' && VALID_DOMAIN_SET.has(value);
 }
 
+export function isAgentAllowedForDomain(domain: DomainKey, agent: AgyAgentId): boolean {
+  return DOMAIN_REGISTRY[domain].allowedAgents.includes(agent);
+}
+
+export function assertAgentsAllowedForDomain(domain: DomainKey, agents: readonly AgyAgentId[]): void {
+  const allowed = DOMAIN_REGISTRY[domain].allowedAgents;
+  const disallowed = agents.filter((agent) => !allowed.includes(agent));
+  if (disallowed.length > 0) {
+    throw new HttpBadRequestError(
+      403,
+      `Agen ${disallowed.map((a) => `"${a}"`).join(', ')} tidak diizinkan untuk domain "${domain}". Agen yang diizinkan: ${allowed.join(', ')}.`,
+    );
+  }
+}
+
 /** Resolve target path through existing ancestor symlinks without prefix-collision bugs. */
 export function resolveCanonicalPath(targetPath: string): string {
   const abs = path.resolve(targetPath);

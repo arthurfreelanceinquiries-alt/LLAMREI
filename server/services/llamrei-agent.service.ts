@@ -70,8 +70,17 @@ import {
 
 export { getAiBudgetSummary };
 
+export function createMissionId(seed?: string): string {
+  if (seed && seed.trim()) {
+    const cleaned = seed.trim().replace(/[^a-zA-Z0-9_-]/g, '');
+    if (cleaned) return cleaned.startsWith('mis_') ? cleaned.slice(0, 40) : `mis_${cleaned.slice(0, 16)}`;
+  }
+  return `mis_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
+}
+
 export interface ApprovalCardData {
   auditId: string;
+  missionId?: string;
   toolName: string;
   title: string;
   summary: string;
@@ -98,6 +107,7 @@ export interface ChatMessageRow {
 export interface AuditLogRow {
   id: string;
   session_id: string | null;
+  mission_id?: string | null;
   user_command: string;
   tool_name: string;
   tool_args_json: string;
@@ -129,8 +139,13 @@ export function listChatMessages(sessionId = 'sess_main'): ChatMessageRow[] {
   });
 }
 
-export function listAuditLogs(): AuditLogRow[] {
+export function listAuditLogs(missionId?: string): AuditLogRow[] {
   const db = getDb();
+  if (missionId) {
+    return db
+      .prepare('SELECT * FROM agent_audit_logs WHERE mission_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 40')
+      .all(missionId) as unknown as AuditLogRow[];
+  }
   return db
     .prepare('SELECT * FROM agent_audit_logs ORDER BY created_at DESC, rowid DESC LIMIT 40')
     .all() as unknown as AuditLogRow[];
@@ -194,7 +209,7 @@ function parseIndonesianTimeToIso(text: string): string {
   return wibOffsetIso(dayOffset, Math.min(22, now.getHours() + 1), 0);
 }
 
-const auditMirrorSessionMap = new Map<string, { sessionId: string; agent: string }>();
+const auditMirrorSessionMap = new Map<string, { sessionId: string; agent: string; missionId?: string }>();
 
 /**
  * Subset of strictly local, SSRF/schema-validated tools that may run automatically
@@ -219,7 +234,7 @@ function parseApprovalCardSafe(raw: string | null): ApprovalCardData | null {
   }
 }
 
-function rememberAuditMirrorSession(auditId: string, ctx: { sessionId: string; agent: string }): void {
+function rememberAuditMirrorSession(auditId: string, ctx: { sessionId: string; agent: string; missionId?: string }): void {
   if (auditMirrorSessionMap.size >= 500) {
     const oldestKey = auditMirrorSessionMap.keys().next().value;
     if (oldestKey) auditMirrorSessionMap.delete(oldestKey);
@@ -229,6 +244,7 @@ function rememberAuditMirrorSession(auditId: string, ctx: { sessionId: string; a
 
 function createPendingApprovalAudit(params: {
   sessionId: string;
+  missionId?: string;
   userCommand: string;
   toolName: string;
   title: string;
@@ -236,14 +252,15 @@ function createPendingApprovalAudit(params: {
   args: Record<string, unknown>;
   scheduledMessageId?: string;
   waMeUrl?: string;
-  mirrorContext?: { sessionId: string; agent: string };
+  mirrorContext?: { sessionId: string; agent: string; missionId?: string };
 }): ApprovalCardData {
   const db = getDb();
   const auditId = `aud_${crypto.randomUUID()}`;
+  const missionId = params.missionId ?? params.mirrorContext?.missionId ?? createMissionId();
   db.prepare(
-    `INSERT INTO agent_audit_logs (id, session_id, user_command, tool_name, tool_args_json, status)
-     VALUES (?, ?, ?, ?, ?, 'pending_approval')`,
-  ).run(auditId, params.sessionId, params.userCommand, params.toolName, JSON.stringify(params.args));
+    `INSERT INTO agent_audit_logs (id, session_id, mission_id, user_command, tool_name, tool_args_json, status)
+     VALUES (?, ?, ?, ?, ?, ?, 'pending_approval')`,
+  ).run(auditId, params.sessionId, missionId, params.userCommand, params.toolName, JSON.stringify(params.args));
 
   if (params.mirrorContext) {
     rememberAuditMirrorSession(auditId, params.mirrorContext);
@@ -281,6 +298,7 @@ function createPendingApprovalAudit(params: {
 
   return {
     auditId,
+    missionId,
     toolName: params.toolName,
     title: params.title,
     summary: params.summary,
@@ -500,7 +518,7 @@ function runLocalDeterministicRouter(
   prompt: string,
   sessionId: string,
   contextAttachment?: Record<string, unknown> | null,
-  mirrorContext?: { sessionId: string; agent: string },
+  mirrorContext?: { sessionId: string; agent: string; missionId?: string },
 ): { reply: string; approvalCard: ApprovalCardData | null } {
   const lower = prompt.toLowerCase();
   const ws = getWorkspaceSnapshot();
@@ -744,7 +762,7 @@ function buildApprovalCardForToolCall(params: {
   sessionId: string;
   userPrompt: string;
   composioTarget?: ComposioTarget;
-  mirrorContext?: { sessionId: string; agent: string };
+  mirrorContext?: { sessionId: string; agent: string; missionId?: string };
 }): { card: ApprovalCardData | null; replyFallback: string } {
   const { toolName, args, sessionId, userPrompt, mirrorContext } = params;
 
@@ -934,12 +952,14 @@ interface PromptResult {
   usedGemini: boolean;
   providerUsed: string;
   attempts: ProviderAttempt[];
+  missionId?: string;
 }
 
 export async function handleLlamreiPrompt(input: {
   prompt: string;
   sessionId?: string;
   requestId?: string;
+  missionId?: string;
   useMemory?: boolean;
   contextAttachment?: Record<string, unknown> | null;
   aiOptions?: AiInvocationOptions;
@@ -958,6 +978,7 @@ export async function handleLlamreiPrompt(input: {
     sessionId, input.requestId, input.prompt, attachment, input.aiOptions?.providerOverride, input.aiOptions?.modelOverride,
     ...(useMemory ? ['local-memory'] : []),
   ])).digest('hex') : crypto.randomUUID();
+  const missionId = input.missionId ?? createMissionId(turnId);
   const userId = `cmsg_${turnId}`;
   const assistantId = `cmsg_reply_${turnId}`;
   const findMessage = db.prepare('SELECT * FROM chat_messages WHERE id = ? AND session_id = ?');
@@ -967,7 +988,7 @@ export async function handleLlamreiPrompt(input: {
     const assistantMessage = findMessage.get(assistantId, sessionId) as unknown as ChatMessageRow | undefined;
     if (!userMessage || !assistantMessage) return;
     const providerUsed = assistantMessage.model_used?.includes('/') ? assistantMessage.model_used.split('/')[0] : 'local';
-    return { userMessage, assistantMessage, usedGemini: providerUsed === 'gemini', providerUsed, attempts: [] };
+    return { userMessage, assistantMessage, usedGemini: providerUsed === 'gemini', providerUsed, attempts: [], missionId };
   }
   const prior = completedTurn();
   if (prior) return prior;
@@ -1257,7 +1278,7 @@ export async function handleLlamreiPrompt(input: {
         sessionId,
         userPrompt: input.prompt,
         composioTarget: tool.target,
-        mirrorContext: { sessionId: mirrorSessionId, agent: activeAgent },
+        mirrorContext: { sessionId: mirrorSessionId, agent: activeAgent, missionId },
       });
       card = built.card;
       replyText = built.replyFallback;
@@ -1271,6 +1292,7 @@ export async function handleLlamreiPrompt(input: {
       const local = runLocalDeterministicRouter(input.prompt, sessionId, attachment, {
         sessionId: mirrorSessionId,
         agent: activeAgent,
+        missionId,
       });
       replyText = local.reply;
       card = local.approvalCard;
@@ -1325,7 +1347,7 @@ export async function handleLlamreiPrompt(input: {
   }
   closeMirror('done');
 
-  return { userMessage, assistantMessage, usedGemini, providerUsed, attempts };
+  return { userMessage, assistantMessage, usedGemini, providerUsed, attempts, missionId };
   } catch (err) {
     mirrorFailed = true;
     mirrorErrorMsg = err instanceof Error ? err.message : 'Prompt failed';

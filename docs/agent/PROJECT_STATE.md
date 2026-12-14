@@ -1,14 +1,14 @@
 # Project State — LLAMREI Command Hub & Antigravity Studio
 
-Last verified: 2026-12-13
-Branch: `feat/antigravity-studio` (branched from `main` at `a57f3d6`, `Merge pull request #7 ... ascension/phase-07`)
+Last verified: 2026-12-14
+Branch: `feat/antigravity-studio` (PR #8 merged to `main` at `30b5eb54` on 2026-12-13; local working branch remains `feat/antigravity-studio`)
 Obsidian Second Brain: `~/Documents/ArthurHQ/projects/llamrei-command-hub.md`
 
 ## Architecture & Live Services
 
 - **LLAMREI Server & UI:** `/home/arthurreezan/Documents/Proyek-AI/LLAMREI`
-  - API & built UI bound to loopback `127.0.0.1:4321` (`server/index.ts`, SQLite DB with migrations `001`–`015` + encrypted secret vault).
-  - Vite dev UI on `:5173` via `scripts/dev.mjs` / `start-llamrei.sh`, production build split via `React.lazy` into `363.31 kB` (`110.24 kB` gzip) main chunk + per-view chunks (`1802` modules, `0` warnings).
+  - API & built UI bound to loopback `127.0.0.1:4321` (`server/index.ts`, SQLite DB with migrations `001`–`016` + encrypted secret vault).
+  - Vite dev UI on `:5173` via `scripts/dev.mjs` / `start-llamrei.sh`, production build split via `React.lazy` into `367.66 kB` (`111.35 kB` gzip) main chunk + per-view chunks (`1805` modules, `0` warnings).
 - **OfficeCode Sidecar (Upstream-Clean Visual Floor):** `/home/arthurreezan/Documents/Proyek-AI/OfficeCode`
   - Separate clean upstream clone of `ReBioNC/OfficeCode` (`git status --short` empty).
   - Spawned by `startOfficeCodeProcess()` in `server/services/officecode-bridge.service.ts` on `127.0.0.1:8787` with `OFFICECODE_MIRROR_ONLY=1` (`mirrorOnly: true` renders 6-room Studio `1440×1140`).
@@ -41,16 +41,32 @@ Obsidian Second Brain: `~/Documents/ArthurHQ/projects/llamrei-command-hub.md`
 7. **Opted-In Local Auto-Execution, `yt` Launch, Searchable Calendar Read & Atomic Delete + Undo:**
    - Added `ai_auto_execute_local_actions` toggle (`SettingsModal` + `ai-provider.service.ts`) auto-running safe local actions (`open_web_url`, `create_clickup_task`, `set_task_alarm_and_calendar`, `delete_calendar_and_alarms`, `auto_schedule_clickup_day`) when no untrusted external data (`sawUntrustedExternalData` / `contextAttachment`) entered the turn; expanded `open_web_url` shortcut triggers for `yt`/`youtube`.
    - Upgraded `list_calendar_and_alarms` with `search`/`includeDisabled`/`limit` and `< 2800`-char JSON payload budgeting so `alarms` never truncate mid-response; added atomic `SAVEPOINT`-backed `deleteCalendarAndAlarms` + `restoreDeletedCalendarAndAlarms`, `delete_calendar_and_alarms` agent tool + Approval/Undo card support (`StudioView`, `RightLlamreiDrawer`), `DELETE /api/calendar-alarms/{events,alarms}/:id`, and inline-confirm delete buttons in `InteractiveVisualCalendar` and `AlarmCenter`.
-8. **Planning Drafts:**
-   - Recorded `docs/PLAN-LLAMREI-IDE-UNIFICATION.md` (`DRAFT PLAN` — not yet executed) exploring embedding `:4321` inside a Graphite-themed Antigravity IDE extension without Brave/Vite overhead.
+8. **Planning & Blueprint Drafts:**
+   - Recorded `docs/PLAN-LLAMREI-IDE-UNIFICATION.md` (with Arthur's 2026-12-14 §5 answers: full editor tab, IDE-managed `:4321` lifecycle, `Custom UI Style`, `llamrei` plugin display name) and `LLAMREI_UNIFIED_ENVIRONMENT_BLUEPRINT_v3.md` (Master Architecture Blueprint v3, draft for owner review).
 
-## Latest Verification Evidence (2026-12-13, Node dev host)
+9. **Blueprint v3 Gates (`A0`–`A5`, Ch. 6 Foundation) & IDE Unification (2026-12-14):**
+   - **A0 Docs & CI:** Synced `docs/PLAN-LLAMREI-IDE-UNIFICATION.md` §5, `.github/workflows/ci.yml` (`main` push trigger), and `docs/agent/*`.
+   - **A1 Authority:** Enforced `DOMAIN_REGISTRY[domain].allowedAgents` server-side in `server/ai/domain-registry.ts` & `server/services/agent-dispatch.service.ts` (HTTP 403 on disallowed agents).
+   - **A2 & A4 Lifecycle & Correlation:** Added `is_core_healthy()` attach-before-spawn guard in `src-tauri/src/lib.rs`, `globalThis` + module singleton guards in `scheduler.service.ts` / `missions.ts`, additive migration `016_mission_correlation.sql`, and unified `missionId` propagation across `agent-dispatch.service.ts` and `llamrei-agent.service.ts`.
+   - **A5 Privacy-Aware Observability:** Gated `antigravity-ide-watcher.service.ts` behind explicit SQLite `antigravity_ide_watcher_enabled` opt-in (`GET`/`POST` `/api/officecode/ide-watcher` + `PATCH /api/settings`, immediate stop on revoke) with UI toggle in `SettingsModal.tsx` and status/redaction disclosure in `OfficePanel.tsx`.
+   - **Ch. 6 Foundation & IDE Environment:** Added Obsidian Intelligence semantic CSS variables (`--void`..`--agent`) + `prefers-reduced-motion` in `src/index.css` and `EmptyState`/`ErrorState`/`OfflineState`/`CoreHealthIndicator` primitives in `src/components/ui/`; applied Graphite Mac IDE ricing (`~/.config/Antigravity IDE/User/settings.json` + `subframe7536.custom-ui-style@0.7.3`), local `llamrei.llamrei-ide` extension (`~/.antigravity-ide/extensions/llamrei-ide/`), and `llamrei` plugin + thin `llamrei_mcp.py` stdio bridge (`~/.gemini/config/plugins/arthur-hq/`).
+10. **Unified LLAMREI IDE Workbench (Phase 00–06, 08 & 14-Step Parity Delivered, 2026-12-14):**
+   - **Architecture & Framework ADRs (`docs/adr/ADR-001-llamrei-native-ide-shell.md`, `docs/adr/ADR-002-workbench-framework-selection.md`, `docs/adr/ADR-003-unified-ide-and-runtime-investigation.md`, `docs/PLAN-NATIVE-IDE-PHASE-01-POC.md`):** Locked **One Unified LLAMREI IDE** (`id: 'ide'`, replacing the dual `Antigravity Studio` + `Native IDE` split; `'studio'` kept only as hidden fallback alias), **Lightweight Native Workbench** (`4.30/5.00`) over Eclipse Theia (`2.85/5.00`) and Code-OSS (`2.85/5.00`), and **Runtime C** (LLAMREI Core AI harness via Gemini/OpenRouter/Ollama) as primary with optional internal `agy acp --stdio --sandbox` (disqualifying proprietary Runtime A `google-antigravity` v1.14.0 and Python SDK Runtime B as primary).
+   - **Core IDE Backend & ACP (`server/services/ide-workspace.service.ts`, `ide-ai-edit.service.ts`, `ide-git.service.ts`, `ide-terminal.service.ts`, `server/routes/ide.ts`, `server/ai/antigravity-acp.ts`):** Path-jailed (`realpathSync`) workspace tree/read/write/mkdir/delete/search with secret-file deny and `409` optimistic conflict check, `POST /api/ide/ai/propose-edit` (non-mutating diff proposal) -> `POST /api/ide/ai/apply-edit` (`expectedSha256`-guarded + audit logged), `execFile('git', ..., { shell: false })` status/diff/stage/commit with flag-injection rejection, allowlisted `shell: false` command runner (`/api/ide/run`), and `agy acp --stdio --sandbox` JSON-RPC adapter.
+   - **Unified 4-Pane Frontend (`src/components/ide/IdeWorkbenchView.tsx`, `FileExplorer.tsx`, `CodeEditorTabs.tsx`, `AiAssistantPanel.tsx`, `GitPanel.tsx`, `TerminalPanel.tsx`, `src/App.tsx`, `LeftClickUpSidebar.tsx`):** Single `LLAMREI IDE` primary nav entry with 4-pane layout (**LEFT** Explorer/Search/Git with New File/Folder/Delete, **CENTER** CodeMirror 6 multi-tab editor + inline AI Diff Accept/Reject, **RIGHT** Integrated AI Workspace, **BOTTOM** Terminal allowlist runner).
+11. **Track A — Genuine VS Code + Official Antigravity Workbench (`2026-12-14`):**
+   - Installed/verified host: `code 1.150.0` + `google.google-antigravity@1.14.0`.
+   - Created `extensions/llamrei-workbench/` (`llamrei.llamrei-workbench@0.1.0`, symlinked to `~/.vscode/extensions/llamrei.llamrei-workbench-0.1.0`, 0 external runtime deps): Activity Bar `LLAMREI Hub`, 10-module TreeView, WebviewPanel (`portMapping` `4321->4321`, nonce CSP, safe `openExternal`), Status Bar `/api/health`, and single-instance Core attach-before-spawn guard.
+   - Added `start-llamrei-ide.sh` (ensures `:4321` Core production is running and launches `code` on LLAMREI) and recorded `docs/native-ide/{BASELINE_AUDIT.md,ANTIGRAVITY_EXTENSION_POC.md,WORKBENCH_DISTRIBUTION_ADR.md,STUDIO_CONSOLIDATION_MAP.md,MCP_INTEGRATION.md}` (`Track A = GO`; `~/.config/Code/User/settings.json` untouched).
 
-- `npm run typecheck`: PASS (`0` errors).
-- `LLAMREI_DB_PATH=:memory: LLAMREI_DISABLE_LIBSECRET=1 npm test`: **131/131 PASS** (`0` fail, `0` skipped, ~33.6 s).
-- `npm run build`: PASS (`dist/assets/index-*.js` = `363.31 kB` / `110.24 kB` gzip; `1802` modules; `0` bundle warnings).
-- `node scripts/verify-backup-restore.mjs`: PASS (`15` migrations, `757,760` byte backup, restored `integrity_check=ok`, `foreignKeyViolations=0`).
+## Latest Verification Evidence (2026-12-14, Node dev host)
+
+- `npm run typecheck`: PASS (`0` errors, both `tsconfig.app.json` and `tsconfig.server.json`).
+- `LLAMREI_DB_PATH=:memory: LLAMREI_DISABLE_LIBSECRET=1 npm test`: **140/140 PASS** (`0` fail, `0` skipped, `0` cancelled).
+- `npm run build`: PASS (`dist/assets/index-BEOEPdlI.js` = **`367.39 kB` / `111.34 kB` gzip**, `<500 kB`; lazy `IdeWorkbenchView-CFHaiXeh.js` = `562.15 kB` / `193.59 kB` gzip; `1833` modules; `0` bundle warnings).
+- Live 14-step Working Editor Acceptance Test (`/tmp/llamrei-14step-test/`, cleaned up): **PASS** (`ok: true`, `steps: 14` — open project, tree, create `hello.ts`, edit/save/reopen, `node hello.ts` stdout `LLAMREI IDE works`, `propose-edit` -> diff -> `apply-edit`, `git status` shows `hello.ts`, `DELETE /api/ide/file` clean).
+- `node scripts/verify-backup-restore.mjs`: PASS (`16` migrations, `761,856` byte backup, restored `integrity_check=ok`, `foreignKeyViolations=0`).
 - Android Kotlin & APK build (`./gradlew compileDebugKotlin assembleDebug --offline --no-daemon` with Java 21 + Android SDK 35): PASS (`BUILD SUCCESSFUL`).
 - Headless Brave CDP against live loopback server (`scripts/verify-ui-e2e.mjs` & `scripts/e2e-browser-check.mjs`): PASS (`ok: true`, `18` tabs visited, `responsiveOverflowCount=0` across `54` checks, `0` WCAG AA contrast violations across all `18` tabs + `media_dialog` in Obsidian `>=5.34:1` and Light `>=4.76:1`, `phase08Interactive` 9/9 checks true, `studioDom` + `themeSync` + `sseLifecycle` verified, `consoleErrors=[]`, `pageErrors=[]`, `externalWidgetWarnings=[]`).
 - `git -C /home/arthurreezan/Documents/Proyek-AI/OfficeCode status --short`: clean (`0` files).
-- **Blocked / Unverified External & Hardware Items:** Tauri 2 Rust binary compilation (`cargo`/`rustc` absent), native `whisper`/`piper` speech binaries (`absent`), target-hardware performance & screen-reader QA, physical Android handset testing (boot, Doze, OS exact-alarm revocation, NectarLink/Tailscale end-to-end), and live paid/OAuth provider calls.
+- **Blocked / Unverified External & Hardware Items:** Phase 07 LSP/DAP debugger integration, Tauri 2 Rust binary compilation (`cargo`/`rustc` absent), native `whisper`/`piper` speech binaries (`absent`), target-hardware performance & screen-reader QA, physical Android handset testing (boot, Doze, OS exact-alarm revocation, NectarLink/Tailscale end-to-end), and live `agy acp` / paid / OAuth model turns.

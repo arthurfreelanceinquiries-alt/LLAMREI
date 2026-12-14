@@ -1,8 +1,8 @@
 # RENCANA: Penyatuan Llamrei + Antigravity IDE (Single Unified IDE App)
 
-> **Status: DRAFT PLAN — BELUM DIEKSEKUSI (2026-12-13)**
+> **Status: SUPERSEDED by LLAMREI Native IDE (2026-12-14) — see [`docs/adr/ADR-001-llamrei-native-ide-shell.md`](./adr/ADR-001-llamrei-native-ide-shell.md)**
 >
-> Dokumen ini adalah target arsitektur berdasarkan diskusi perencanaan. **Belum ada file aplikasi, ekstensi, plugin, atau konfigurasi IDE yang diubah.** Kode, tes, dan status implementasi aktual tetap mengacu pada [`docs/agent/PROJECT_STATE.md`](./agent/PROJECT_STATE.md) dan [`docs/agent/DECISIONS.md`](./agent/DECISIONS.md).
+> Dokumen ini **tidak lagi menjadi target utama** (arah produk beralih ke **LLAMREI Native IDE** sebagai shell utama dengan Antigravity `agy` / ACP sebagai runtime internal). Catatan valid mengenai lifecycle Core `:4321`, local-first, OfficeCode opsional/on-demand, dan anggaran RAM host tetap dipertahankan sebagai referensi historis. Kode, tes, dan status implementasi aktual mengacu pada [`docs/agent/PROJECT_STATE.md`](./agent/PROJECT_STATE.md) dan [`docs/agent/DECISIONS.md`](./agent/DECISIONS.md).
 
 ---
 
@@ -59,7 +59,7 @@ Rencana baru ini membalik titik berat antarmukanya menjadi **satu aplikasi IDE t
 
 1. **Kepatuhan `docs/agent/DECISIONS.md`:**
    - Menjaga seluruh keamanan Phase 08–11 (`isOriginAllowed`, `hasLocalRequestHeaders`, default-deny media permissions, SSRF guard, paired Android `ltok_` tokens, Trading HOLD gate).
-   - Menjaga `127/127` server tests, `typecheck`, dan budget chunk `dist/` (`<500 kB` main chunk).
+   - Menjaga `131/131` server tests, `typecheck`, dan budget chunk `dist/` (`<500 kB` main chunk).
    - Patuh pada Google Antigravity Additional Terms Section 6 (`agy` tidak dibungkus jadi proxy umum atau loop latar).
 2. **Anggaran RAM Host (`3,28 GiB` total, Ryzen 3 3250U / Vega 3):**
    - Sesuai `~/Documents/ArthurHQ/preferences/environment-and-tooling.md`, RAM bebas saat kerja berkisar `~561–696 MiB`.
@@ -116,14 +116,14 @@ Rencana baru ini membalik titik berat antarmukanya menjadi **satu aplikasi IDE t
 - [ ] `NODE_ENV=production node server/index.ts` berjalan stabil di `127.0.0.1:4321` melayani `dist/` tanpa proses Vite `:5173` dan tanpa Brave.
 - [ ] Ekstensi `llamrei-ide` memuat dashboard `:4321` di dalam Antigravity IDE dengan fetch + SSE real-time berjalan normal.
 - [ ] Status perilaku Web Speech STT & popup eksternal di dalam Webview IDE terverifikasi jujur (berfungsi atau fallback).
-- [ ] `npm run typecheck`, `npm test` (`127/127`), dan `npm run build` di `LLAMREI` tetap lulus tanpa regresi.
+- [ ] `npm run typecheck`, `npm test` (`131/131`), dan `npm run build` di `LLAMREI` tetap lulus tanpa regresi.
 - [ ] Total pemakaian RAM workstation (`3,28 GiB`) tetap stabil tanpa swap thrashing.
 
 ---
 
-## 5. Keputusan Terbuka untuk Arthur
+## 5. Keputusan Terbuka untuk Arthur (TERJAWAB — 2026-12-14)
 
-1. **Penempatan UI Llamrei di IDE:** Lebih nyaman tampil sebagai **tab penuh di area editor** (di tengah, bisa split kanan/kiri dengan kode) atau **panel sidebar permanen** (kiri/kanan)?
-2. **Lifecycle Backend `:4321`:** Apakah `llamrei-core` ingin dibuat **selalu aktif di background** via `systemd --user` (agar WhatsApp & alarm tetap jalan saat IDE ditutup), atau **hanya menyala saat Antigravity IDE dibuka**?
-3. **Kedalaman Ricing IDE:** Pilih mode **aman bawaan (`settings.json` + theme extension)** saja, atau sekalian pasang **CSS customizer (`Custom UI Style`)** untuk ubah radius sudut dan gaya chrome ala macOS?
-4. **Penamaan Plugin:** Nama `~/.gemini/config/plugins/arthur-hq` tetap dipertahankan sebagai `arthur-hq`, atau ingin ditambah/ganti tampilan namanya menjadi `Llamrei`?
+1. **Penempatan UI Llamrei di IDE:** **Tab penuh di area editor** (di tengah, bisa split kanan/kiri dengan kode).
+2. **Lifecycle Backend `:4321`:** **Hanya menyala saat Antigravity IDE dibuka** (dikelola oleh ekstensi IDE, bukan `systemd --user` *always-on*).
+3. **Kedalaman Ricing IDE:** Pakai **`settings.json` + theme extension + `Custom UI Style`** (`subframe7536.custom-ui-style`) untuk penyesuaian CSS sudut membulat dan gaya chrome ala macOS.
+4. **Penamaan Plugin:** Plugin `~/.gemini/config/plugins/arthur-hq` diubah/ditampilkan menjadi **`llamrei`** (pastikan referensi path/registrasi plugin tetap sinkron).

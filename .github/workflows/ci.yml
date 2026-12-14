@@ -2,7 +2,7 @@ name: LLAMREI CI
 
 on:
   push:
-    branches: [develop/llamrei-4, feat/antigravity-studio]
+    branches: [main, develop/llamrei-4, feat/antigravity-studio]
   pull_request:
     branches: [develop/llamrei-4, main]
 
